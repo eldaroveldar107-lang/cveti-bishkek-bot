@@ -277,28 +277,34 @@ async def confirm_ad(callback: CallbackQuery, state: FSMContext):
         return
 
     await state.set_state(AdForm.receipt)
+payment_text = (
+    "💳 ОПЛАТА РАЗМЕЩЕНИЯ\n\n"
+    "Стоимость публикации — 150 сом.\n\n"
+    "Нажмите кнопку ниже для оплаты через O!Bank.\n"
+    "После оплаты отправьте фотографию чека.\n\n"
+    "Администратор проверит поступление денег "
+    "и подтвердит публикацию."
+)
 
-    payment_text = (
-        "💳 ОПЛАТА РАЗМЕЩЕНИЯ\n\n"
-        "Стоимость публикации — 150 сом.\n\n"
-        "Оплатите по QR-коду и отправьте сюда "
-        "фотографию или скриншот чека.\n\n"
-        "После проверки поступления денег "
-        "администратор подтвердит публикацию."
-    )
+payment_keyboard = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(
+                text="💳 Оплатить 150 сом",
+                url="https://payqr.kg/#00020101021132680012p2p.dengi.kg01048580111283539104885910129965021675211202121302123409%D0%AD%D0%9B%D0%AC%D0%94%D0%90%D0%A0%20%D0%9E.5204739953034175405150005906O!Bank63047A35"
+            )
+        ]
+    ]
+)
 
-    await callback.message.answer(payment_text)
+await callback.message.answer(
+    payment_text,
+    reply_markup=payment_keyboard
+)
 
-    if QR_IMAGE_URL:
-        await callback.message.answer_photo(
-            QR_IMAGE_URL,
-            caption="🌷 QR-код для оплаты 150 сом."
-        )
-
-    await callback.message.answer(
-        "После оплаты отправьте фотографию чека."
-    )
-
+await callback.message.answer(
+    "После оплаты отправьте фотографию чека."
+)
     await callback.answer()
 
 
