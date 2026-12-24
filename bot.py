@@ -24,6 +24,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@SveTi_BisHkeK").strip()
 CHANNEL_LINK = os.getenv("CHANNEL_LINK", "https://t.me/SveTi_BisHkeK").strip()
+SUBSCRIPTION_CHANNEL = os.getenv("SUBSCRIPTION_CHANNEL", "@SveTi_BisHkeK").strip()
 PAYMENT_URL = os.getenv("PAYMENT_URL", "").strip()
 QR_IMAGE_URL = os.getenv("QR_IMAGE_URL", "").strip()
 DB_PATH = os.getenv("DB_PATH", "bot.db")
@@ -62,6 +63,7 @@ def init_db():
                 title TEXT NOT NULL,
                 price TEXT NOT NULL,
                 flower_date TEXT NOT NULL,
+                condition TEXT NOT NULL DEFAULT 'Не указано',
                 district TEXT NOT NULL,
                 street TEXT NOT NULL,
                 description TEXT NOT NULL,
@@ -73,6 +75,10 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        # Мягкая миграция существующей базы: добавляем поле состояния цветов, если его ещё нет.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(ads)").fetchall()}
+        if "condition" not in columns:
+            conn.execute("ALTER TABLE ads ADD COLUMN condition TEXT NOT NULL DEFAULT 'Не указано'")
         conn.commit()
 
 
@@ -81,13 +87,13 @@ def save_ad(user_id, username, seller_name, data, receipt_id, receipt_type):
         cur = conn.execute("""
             INSERT INTO ads (
                 user_id, username, seller_name, photo_ids, title, price,
-                flower_date, district, street, description, phone,
+                flower_date, condition, district, street, description, phone,
                 receipt_id, receipt_type, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
         """, (
             user_id, username or "", seller_name or "",
             "|".join(data["photos"]), data["title"], data["price"],
-            data["flower_date"], data["district"], data["street"],
+            data["flower_date"], data.get("condition", "Не указано"), data["district"], data["street"],
             data["description"], data["phone"], receipt_id, receipt_type,
             datetime.now().isoformat(timespec="seconds")
         ))
@@ -169,6 +175,7 @@ class AdForm(StatesGroup):
     title = State()
     price = State()
     flower_date = State()
+    condition = State()
     district = State()
     other_district = State()
     street = State()
@@ -176,6 +183,7 @@ class AdForm(StatesGroup):
     phone = State()
     confirm = State()
     receipt = State()
+    subscription = State()
 
 
 STEP_ORDER = [
@@ -183,6 +191,7 @@ STEP_ORDER = [
     AdForm.title,
     AdForm.price,
     AdForm.flower_date,
+    AdForm.condition,
     AdForm.district,
     AdForm.street,
     AdForm.description,
@@ -194,6 +203,7 @@ STEP_NAMES = {
     AdForm.title.state: "название букета",
     AdForm.price.state: "цена",
     AdForm.flower_date.state: "дата покупки цветов",
+    AdForm.condition.state: "состояние и свежесть цветов",
     AdForm.district.state: "район",
     AdForm.other_district.state: "район",
     AdForm.street.state: "точный адрес",
@@ -261,6 +271,7 @@ def ad_caption(data):
         f"<b>Название:</b> {esc(data['title'])}\n"
         f"<b>Цена:</b> {esc(data['price'])}\n"
         f"<b>Дата покупки цветов:</b> {esc(data['flower_date'])}\n"
+        f"<b>Состояние цветов:</b> {esc(data.get('condition', 'Не указано'))}\n"
         f"<b>Район:</b> {esc(data['district'])}\n"
         f"<b>Адрес:</b> {esc(data['street'])}\n\n"
         f"<b>Для покупателей:</b>\n{esc(data['description'])}\n\n"
@@ -276,7 +287,7 @@ async def ask_step(message: Message, state: FSMContext, step):
     if step == AdForm.photos:
         count = len(data.get("photos", []))
         await message.answer(
-            f"📸 <b>Шаг 1 из 8 — фотографии</b>\n\n"
+            f"📸 <b>Шаг 1 из 9 — фотографии</b>\n\n"
             f"Отправьте от 1 до {MAX_PHOTOS} фотографий букета.\n"
             f"Добавлено: {count}/{MAX_PHOTOS}. Когда закончите, нажмите кнопку ниже.",
             reply_markup=PHOTO_DONE_KB,
@@ -284,25 +295,31 @@ async def ask_step(message: Message, state: FSMContext, step):
         )
     elif step == AdForm.title:
         await message.answer(
-            "✍️ <b>Шаг 2 из 8 — название букета</b>\n\nНапишите название своими словами:",
+            "✍️ <b>Шаг 2 из 9 — название букета</b>\n\nНапишите название своими словами:",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.price:
         await message.answer(
-            "💰 <b>Шаг 3 из 8 — цена</b>\n\n"
+            "💰 <b>Шаг 3 из 9 — цена</b>\n\n"
             "Напишите цену так, как хотите показать покупателям. "
             "Например: «4000 сом, торг уместен».",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.flower_date:
         await message.answer(
-            "📅 <b>Шаг 4 из 8 — дата покупки цветов</b>\n\n"
+            "📅 <b>Шаг 4 из 9 — дата покупки цветов</b>\n\n"
             "Укажите дату покупки в формате ДД.ММ.ГГГГ. Например: 24.12.2026.",
+            reply_markup=nav_keyboard(), parse_mode="HTML",
+        )
+    elif step == AdForm.condition:
+        await message.answer(
+            "🌷 <b>Шаг 5 из 9 — состояние и свежесть цветов</b>\n\n"
+            "Опишите состояние букета: свежий, немного подвял, есть повреждённые цветы и т. п.",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.district:
         await message.answer(
-            "📍 <b>Шаг 5 из 8 — выберите район или жилмассив</b>",
+            "📍 <b>Шаг 6 из 9 — выберите район или жилмассив</b>",
             reply_markup=district_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.other_district:
@@ -312,20 +329,20 @@ async def ask_step(message: Message, state: FSMContext, step):
         )
     elif step == AdForm.street:
         await message.answer(
-            "🏠 <b>Шаг 6 из 8 — точный адрес</b>\n\n"
+            "🏠 <b>Шаг 7 из 9 — точный адрес</b>\n\n"
             "Напишите улицу, номер дома или ориентир, где можно забрать цветы.",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.description:
         await message.answer(
-            "📝 <b>Шаг 7 из 8 — описание для покупателей</b>\n\n"
+            "📝 <b>Шаг 8 из 9 — описание для покупателей</b>\n\n"
             "Расскажите о состоянии цветов, количестве, доставке, торге "
             "и других важных подробностях.",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
     elif step == AdForm.phone:
         await message.answer(
-            "📞 <b>Шаг 8 из 8 — номер продавца</b>\n\nУкажите номер телефона для связи.",
+            "📞 <b>Шаг 9 из 9 — номер продавца</b>\n\nУкажите номер телефона для связи.",
             reply_markup=nav_keyboard(), parse_mode="HTML",
         )
 
@@ -334,6 +351,7 @@ FIELD_FOR_STATE = {
     AdForm.title.state: "title",
     AdForm.price.state: "price",
     AdForm.flower_date.state: "flower_date",
+    AdForm.condition.state: "condition",
     AdForm.district.state: "district",
     AdForm.other_district.state: "district",
     AdForm.street.state: "street",
@@ -359,6 +377,8 @@ def field_is_valid(step, data):
             return True
         except ValueError:
             return False
+    if key == "condition":
+        return len(value.strip()) >= 2
     if key == "district":
         return len(value.strip()) >= 2
     if key == "street":
@@ -429,10 +449,11 @@ async def how_it_works(message: Message):
         "🌷 <b>Как разместить объявление?</b>\n\n"
         "1. Добавьте до 5 фотографий.\n"
         "2. Напишите название и цену.\n"
-        "3. Укажите дату покупки цветов.\n"
+        "3. Укажите дату покупки и состояние цветов.\n"
         "4. Выберите район и напишите точный адрес.\n"
         "5. Добавьте описание и номер телефона.\n"
-        f"6. Оплатите размещение — {POST_PRICE} сом — и отправьте чек.\n\n"
+        "6. Подпишитесь на наш канал.\n"
+        f"7. Оплатите размещение — {POST_PRICE} сом — и отправьте чек.\n\n"
         "Администратор вручную проверит поступление денег. "
         "После подтверждения бот автоматически опубликует объявление.\n"
         f"На фотографиях будет небольшой водяной знак {BOT_USERNAME}.",
@@ -511,6 +532,15 @@ async def receive_date(message: Message, state: FSMContext):
         return
     await state.update_data(flower_date=value)
     await message.answer("✅ Дата сохранена. Нажмите «Вперёд» или «Назад».", reply_markup=nav_keyboard())
+
+
+@dp.message(AdForm.condition)
+async def receive_condition(message: Message, state: FSMContext):
+    if not message.text or len(message.text.strip()) < 2:
+        await message.answer("Коротко опишите состояние и свежесть цветов.")
+        return
+    await state.update_data(condition=message.text.strip()[:250])
+    await message.answer("✅ Состояние сохранено. Нажмите «Вперёд» или «Назад».", reply_markup=nav_keyboard())
 
 
 @dp.callback_query(AdForm.district, F.data.startswith("district:"))
@@ -647,25 +677,28 @@ async def preview_back(callback: CallbackQuery, state: FSMContext):
     await ask_step(callback.message, state, AdForm.phone)
 
 
-# -------------------- ПРЕДПРОСМОТР И ОПЛАТА --------------------
-@dp.callback_query(F.data == "confirm_ad")
-async def confirm_ad(callback: CallbackQuery, state: FSMContext):
-    if await state.get_state() != AdForm.confirm.state:
-        await callback.answer("Это объявление уже обработано.", show_alert=True)
-        return
+# -------------------- ОБЯЗАТЕЛЬНАЯ ПОДПИСКА НА КАНАЛ --------------------
+def subscription_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🌷 Подписаться на канал", url=CHANNEL_LINK)],
+        [InlineKeyboardButton(text="✅ Я подписался — проверить", callback_data="check_subscription")],
+    ])
 
-    data = await state.get_data()
-    required = ["photos", "title", "price", "flower_date", "district", "street", "description", "phone"]
-    if any(not data.get(key) for key in required):
-        await callback.answer("В анкете есть незаполненные поля. Вернитесь назад и заполните их.", show_alert=True)
-        return
 
+async def user_is_subscribed(user_id: int) -> bool:
+    member = await bot.get_chat_member(chat_id=SUBSCRIPTION_CHANNEL, user_id=user_id)
+    status = getattr(member, "status", None)
+    if status in ("creator", "administrator", "member"):
+        return True
+    if status == "restricted" and getattr(member, "is_member", False):
+        return True
+    return False
+
+
+async def send_payment_instructions(message: Message, state: FSMContext):
     if not PAYMENT_URL and not QR_IMAGE_URL:
-        await callback.answer("Оплата ещё не настроена. Сообщите администратору.", show_alert=True)
-        await callback.message.answer(
-            "⚠️ Оплата временно не настроена.\n"
-            "Администратору нужно добавить PAYMENT_URL или QR_IMAGE_URL в Railway Variables. "
-            "Пожалуйста, не отправляйте чек, пока не увидите способ оплаты."
+        await message.answer(
+            "⚠️ Оплата пока не настроена. Администратору нужно проверить PAYMENT_URL в Railway Variables."
         )
         return
 
@@ -674,29 +707,94 @@ async def confirm_ad(callback: CallbackQuery, state: FSMContext):
     if PAYMENT_URL:
         rows.append([InlineKeyboardButton(text=f"💳 Оплатить {POST_PRICE} сом", url=PAYMENT_URL)])
     payment_kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
-
-    await callback.message.answer(
+    await message.answer(
         f"💳 <b>Оплата размещения — {POST_PRICE} сом</b>\n\n"
-        "Нажмите кнопку оплаты или отсканируйте QR-код. После перевода отправьте сюда фото "
-        "или PDF/файл чека.\n\n"
-        "⚠️ Чек сам по себе не подтверждает поступление денег. "
-        "Администратор вручную проверит поступление средств и только после этого опубликует объявление.",
+        "Нажмите кнопку оплаты. После перевода отправьте сюда фотографию или PDF/файл чека.\n\n"
+        "⚠️ Чек сам по себе не подтверждает поступление денег. Администратор вручную проверит оплату и только после этого опубликует объявление.",
         reply_markup=payment_kb,
         parse_mode="HTML",
     )
     if QR_IMAGE_URL:
         try:
-            await callback.message.answer_photo(QR_IMAGE_URL, caption="🌷 QR-код для оплаты размещения.")
+            await message.answer_photo(QR_IMAGE_URL, caption="🌷 QR-код для оплаты размещения.")
         except Exception:
             logger.exception("QR_IMAGE_URL could not be sent")
-            await callback.message.answer("Не удалось показать QR-код. Используйте кнопку оплаты выше.")
-    await callback.message.answer("📎 После оплаты отправьте фотографию или PDF/файл чека.")
+            await message.answer("Не удалось показать QR-код. Используйте кнопку оплаты выше.")
+    await message.answer("📎 После оплаты отправьте чек фотографией или PDF/файлом.")
+
+
+# -------------------- ПРЕДПРОСМОТР И ОПЛАТА --------------------
+@dp.callback_query(F.data == "confirm_ad")
+async def confirm_ad(callback: CallbackQuery, state: FSMContext):
+    if await state.get_state() != AdForm.confirm.state:
+        await callback.answer("Это объявление уже обработано.", show_alert=True)
+        return
+
+    data = await state.get_data()
+    required = ["photos", "title", "price", "flower_date", "condition", "district", "street", "description", "phone"]
+    if any(not data.get(key) for key in required):
+        await callback.answer("В анкете есть незаполненные поля. Вернитесь назад и заполните их.", show_alert=True)
+        return
+
+    if not PAYMENT_URL and not QR_IMAGE_URL:
+        await callback.answer("Оплата ещё не настроена. Сообщите администратору.", show_alert=True)
+        await callback.message.answer(
+            "⚠️ Оплата временно не настроена. Администратору нужно проверить PAYMENT_URL в Railway Variables."
+        )
+        return
+
+    await state.set_state(AdForm.subscription)
+    await callback.message.answer(
+        "🌷 <b>Остался один шаг!</b>\n\n"
+        "Чтобы отправить объявление на размещение, подпишитесь на наш Telegram-канал "
+        "<b>«Перепродажа цветов Бишкек 🇰🇬»</b>.\n\n"
+        "После подписки нажмите «Я подписался — проверить». Без подтверждённой подписки перейти к оплате нельзя.",
+        reply_markup=subscription_keyboard(),
+        parse_mode="HTML",
+    )
     await callback.answer()
+
+
+@dp.callback_query(F.data == "check_subscription")
+async def check_subscription(callback: CallbackQuery, state: FSMContext):
+    if await state.get_state() != AdForm.subscription.state:
+        await callback.answer("Сначала завершите заполнение объявления.", show_alert=True)
+        return
+    try:
+        subscribed = await user_is_subscribed(callback.from_user.id)
+    except Exception:
+        logger.exception("Subscription check failed")
+        await callback.answer(
+            "Не удалось проверить подписку. Убедитесь, что бот добавлен администратором канала.",
+            show_alert=True,
+        )
+        return
+
+    if not subscribed:
+        await callback.answer("Пока не вижу подписку. Подпишитесь на канал и попробуйте ещё раз.", show_alert=True)
+        return
+
+    await callback.answer("Подписка подтверждена!")
+    await callback.message.answer("✅ Отлично! Подписка подтверждена.")
+    await send_payment_instructions(callback.message, state)
 
 
 # -------------------- ПОЛУЧЕНИЕ ЧЕКА --------------------
 @dp.message(AdForm.receipt, F.photo | F.document)
 async def get_receipt(message: Message, state: FSMContext):
+    try:
+        subscribed = await user_is_subscribed(message.from_user.id)
+    except Exception:
+        logger.exception("Subscription re-check failed")
+        await message.answer("⚠️ Не удалось проверить подписку. Напишите администратору.")
+        return
+    if not subscribed:
+        await state.set_state(AdForm.subscription)
+        await message.answer(
+            "⚠️ Перед отправкой чека нужно быть подписанным на наш канал.",
+            reply_markup=subscription_keyboard(),
+        )
+        return
     data = await state.get_data()
     if message.photo:
         receipt_id = message.photo[-1].file_id
@@ -771,7 +869,7 @@ async def approve_ad(callback: CallbackQuery):
     photos = split_photo_ids(row)
     data = {
         "title": row["title"], "price": row["price"],
-        "flower_date": row["flower_date"], "district": row["district"],
+        "flower_date": row["flower_date"], "condition": row["condition"], "district": row["district"],
         "street": row["street"], "description": row["description"],
         "phone": row["phone"],
     }
