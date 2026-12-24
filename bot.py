@@ -127,6 +127,8 @@ class AdForm(StatesGroup):
     quantity = State()
     price = State()
     description = State()
+    district = State()
+    district_custom = State()
     phone = State()
     confirm = State()
     receipt = State()
@@ -159,6 +161,36 @@ category_names = {
     "🌸 Пионы",
     "🌺 Другие цветы",
 }
+
+# Районы и жилмассивы Бишкека. Продавец также может указать свой вариант.
+DISTRICTS = [
+    "🏙 Центр",
+    "📍 Ак-Ордо",
+    "📍 Ак-Орго",
+    "📍 Арча-Бешик",
+    "📍 Джал",
+    "📍 Асанбай",
+    "📍 Кок-Жар",
+    "📍 Восток-5",
+    "📍 Аламедин-1",
+    "📍 Аламедин-6",
+    "📍 Тунгуч",
+    "📍 Дордой",
+    "📍 Учкун",
+    "📍 Калыс-Ордо",
+    "📍 Рабочий городок",
+    "📍 Ошский рынок",
+    "📍 Западный автовокзал",
+]
+
+
+def district_keyboard():
+    rows = []
+    for i in range(0, len(DISTRICTS), 2):
+        rows.append([KeyboardButton(text=x) for x in DISTRICTS[i:i + 2]])
+    rows.append([KeyboardButton(text="✍️ Другой район / адрес")])
+    rows.append([KeyboardButton(text="❌ Отмена")])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
 def cancel_keyboard():
@@ -195,6 +227,7 @@ def preview_text(data):
         f"Количество: {data['quantity']}\n"
         f"Цена: {data['price']} сом\n"
         f"Описание: {data['description']}\n"
+        f"📍 Район: {data['district']}\n"
         f"Телефон: {data['phone']}\n\n"
         "Всё правильно?"
     )
@@ -207,6 +240,7 @@ def public_caption(data):
         f"Количество: {data['quantity']}\n"
         f"💰 Цена: {data['price']} сом\n\n"
         f"📝 {data['description']}\n\n"
+        f"📍 Район / место получения: {data['district']}\n"
         f"📞 Связаться с продавцом: {data['phone']}\n\n"
         "🌷 Больше объявлений: @SveTi_BisHkeK"
     )
@@ -239,9 +273,10 @@ async def how_it_works(message: Message):
         "2. Отправьте фотографию.\n"
         "3. Укажите название и количество.\n"
         "4. Укажите цену и описание.\n"
-        "5. Оставьте номер телефона.\n"
-        "6. Оплатите 150 сом по кнопке O!Bank.\n"
-        "7. Отправьте фото или файл чека.\n\n"
+        "5. Выберите район или укажите адрес.\n"
+        "6. Оставьте номер телефона.\n"
+        "7. Оплатите 150 сом по кнопке O!Bank.\n"
+        "8. Отправьте фото или файл чека.\n\n"
         "Администратор лично проверит поступление денег. "
         "После подтверждения бот автоматически опубликует объявление "
         "в канале.",
@@ -360,8 +395,52 @@ async def get_description(message: Message, state: FSMContext):
         return
 
     await state.update_data(description=message.text.strip()[:350])
+    await state.set_state(AdForm.district)
+    await message.answer(
+        "📍 Выберите район или жилмассив, где находятся цветы.\n\n"
+        "Покупатели увидят это место в объявлении и будут знать, откуда забирать заказ.",
+        reply_markup=district_keyboard(),
+    )
+
+
+@dp.message(AdForm.district)
+async def get_district(message: Message, state: FSMContext):
+    if not message.text:
+        await message.answer("Выберите район кнопкой или нажмите «Другой район / адрес».")
+        return
+
+    if message.text == "✍️ Другой район / адрес":
+        await state.set_state(AdForm.district_custom)
+        await message.answer(
+            "✍️ Напишите свой район, жилмассив или ближайший ориентир:",
+            reply_markup=cancel_keyboard(),
+        )
+        return
+
+    if message.text not in DISTRICTS:
+        await message.answer("Пожалуйста, выберите район кнопкой или укажите свой вариант.")
+        return
+
+    await state.update_data(district=message.text)
     await state.set_state(AdForm.phone)
-    await message.answer("📞 Укажите номер телефона для покупателей:", reply_markup=cancel_keyboard())
+    await message.answer(
+        "📞 Укажите номер телефона для покупателей:",
+        reply_markup=cancel_keyboard(),
+    )
+
+
+@dp.message(AdForm.district_custom)
+async def get_custom_district(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        await message.answer("Напишите район или ориентир текстом.")
+        return
+
+    await state.update_data(district=message.text.strip()[:100])
+    await state.set_state(AdForm.phone)
+    await message.answer(
+        "📞 Укажите номер телефона для покупателей:",
+        reply_markup=cancel_keyboard(),
+    )
 
 
 @dp.message(AdForm.phone)
@@ -486,6 +565,7 @@ async def save_and_send_application(
         "quantity": data["quantity"],
         "price": data["price"],
         "description": data["description"],
+        "district": data["district"],
         "phone": data["phone"],
         "seller_name": message.from_user.full_name,
         "seller_username": message.from_user.username or "",
@@ -505,6 +585,7 @@ async def save_and_send_application(
         f"Количество: {ad_data['quantity']}\n"
         f"Цена: {ad_data['price']} сом\n"
         f"Описание: {ad_data['description']}\n"
+        f"Район / место получения: {ad_data['district']}\n"
         f"Телефон: {ad_data['phone']}\n\n"
         f"Продавец: {ad_data['seller_name']}\n"
         f"Telegram ID: {message.from_user.id}\n\n"
@@ -668,4 +749,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
 
