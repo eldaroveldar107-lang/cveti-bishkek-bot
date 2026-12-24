@@ -286,7 +286,7 @@ async def confirm_ad(callback: CallbackQuery, state: FSMContext):
             "и подтвердит публикацию."
         )
 
-        payment_keyboard = InlineKeyboardMarkup(
+    payment_keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
