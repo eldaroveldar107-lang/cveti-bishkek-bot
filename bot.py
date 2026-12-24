@@ -305,8 +305,7 @@ await callback.message.answer(
 await callback.message.answer(
     "После оплаты отправьте фотографию чека."
 )
-    await callback.answer()
-
+await callback.answer()
 
 # ОТМЕНА ИЗ ПРЕДПРОСМОТРА
 @dp.callback_query(F.data == "cancel_ad")
