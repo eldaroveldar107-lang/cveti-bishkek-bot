@@ -121,14 +121,13 @@ def set_ad_status(ad_id, old_status, new_status, channel_message_id=None):
 # СОСТОЯНИЯ АНКЕТЫ
 # =========================
 class AdForm(StatesGroup):
-    category = State()
-    photo = State()
     title = State()
-    quantity = State()
+    photo = State()
     price = State()
     description = State()
     district = State()
     district_custom = State()
+    street = State()
     phone = State()
     confirm = State()
     receipt = State()
@@ -143,24 +142,6 @@ main_menu = ReplyKeyboardMarkup(
     ],
     resize_keyboard=True,
 )
-
-categories = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text="🌹 Розы"), KeyboardButton(text="🌷 Тюльпаны")],
-        [KeyboardButton(text="💐 Сборные букеты"), KeyboardButton(text="🌸 Пионы")],
-        [KeyboardButton(text="🌺 Другие цветы")],
-        [KeyboardButton(text="❌ Отмена")],
-    ],
-    resize_keyboard=True,
-)
-
-category_names = {
-    "🌹 Розы",
-    "🌷 Тюльпаны",
-    "💐 Сборные букеты",
-    "🌸 Пионы",
-    "🌺 Другие цветы",
-}
 
 # Районы и жилмассивы Бишкека. Продавец также может указать свой вариант.
 DISTRICTS = [
@@ -222,12 +203,11 @@ def admin_keyboard(ad_id):
 def preview_text(data):
     return (
         "🌷 ПРОВЕРЬТЕ ОБЪЯВЛЕНИЕ\n\n"
-        f"Категория: {data['category']}\n"
-        f"Название: {data['title']}\n"
-        f"Количество: {data['quantity']}\n"
+        f"Название букета: {data['title']}\n"
         f"Цена: {data['price']} сом\n"
         f"Описание: {data['description']}\n"
         f"📍 Район: {data['district']}\n"
+        f"🏠 Улица и адрес: {data['street']}\n"
         f"Телефон: {data['phone']}\n\n"
         "Всё правильно?"
     )
@@ -236,11 +216,10 @@ def preview_text(data):
 def public_caption(data):
     return (
         f"🌷 {data['title']}\n\n"
-        f"Категория: {data['category']}\n"
-        f"Количество: {data['quantity']}\n"
         f"💰 Цена: {data['price']} сом\n\n"
         f"📝 {data['description']}\n\n"
-        f"📍 Район / место получения: {data['district']}\n"
+        f"📍 Район: {data['district']}\n"
+        f"🏠 Улица / адрес: {data['street']}\n"
         f"📞 Связаться с продавцом: {data['phone']}\n\n"
         "🌷 Больше объявлений: @SveTi_BisHkeK"
     )
@@ -269,14 +248,13 @@ async def start(message: Message, state: FSMContext):
 async def how_it_works(message: Message):
     await message.answer(
         "🌷 Как разместить объявление:\n\n"
-        "1. Выберите категорию цветов.\n"
+        "1. Напишите название букета.\n"
         "2. Отправьте фотографию.\n"
-        "3. Укажите название и количество.\n"
-        "4. Укажите цену и описание.\n"
-        "5. Выберите район или укажите адрес.\n"
-        "6. Оставьте номер телефона.\n"
-        "7. Оплатите 150 сом по кнопке O!Bank.\n"
-        "8. Отправьте фото или файл чека.\n\n"
+        "3. Укажите количество, цену и описание.\n"
+        "4. Выберите район, затем напишите улицу и полный адрес.\n"
+        "5. Оставьте номер телефона.\n"
+        "6. Оплатите 150 сом по кнопке O!Bank.\n"
+        "7. Отправьте фото или файл чека.\n\n"
         "Администратор лично проверит поступление денег. "
         "После подтверждения бот автоматически опубликует объявление "
         "в канале.",
@@ -318,59 +296,41 @@ async def cancel(message: Message, state: FSMContext):
 @dp.message(F.text == "📢 Разместить объявление")
 async def new_ad(message: Message, state: FSMContext):
     await state.clear()
-    await state.set_state(AdForm.category)
+    await state.set_state(AdForm.title)
     await message.answer(
-        "🌷 Выберите категорию цветов:",
-        reply_markup=categories,
+        "🌷 Напишите название букета своими словами.\n"
+        "Например: «Нежный букет из 25 роз» или «Букет из тюльпанов».",
+        reply_markup=cancel_keyboard(),
     )
 
 
-@dp.message(AdForm.category)
-async def get_category(message: Message, state: FSMContext):
-    if message.text not in category_names:
-        await message.answer("Пожалуйста, выберите категорию кнопкой.")
+@dp.message(AdForm.title)
+async def get_title(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        await message.answer("Напишите название букета текстом.")
         return
 
-    await state.update_data(category=message.text)
+    await state.update_data(title=message.text.strip()[:100])
     await state.set_state(AdForm.photo)
     await message.answer(
-        "📸 Отправьте фотографию цветов:",
-        reply_markup=ReplyKeyboardRemove(),
+        "📸 Теперь отправьте фотографию букета:",
+        reply_markup=cancel_keyboard(),
     )
 
 
 @dp.message(AdForm.photo, F.photo)
 async def get_photo(message: Message, state: FSMContext):
     await state.update_data(photo=message.photo[-1].file_id)
-    await state.set_state(AdForm.title)
-    await message.answer("🌹 Напишите название букета:", reply_markup=cancel_keyboard())
+    await state.set_state(AdForm.price)
+    await message.answer(
+        "💰 Укажите цену в сомах только цифрами, например: 2500.",
+        reply_markup=cancel_keyboard(),
+    )
 
 
 @dp.message(AdForm.photo)
 async def photo_required(message: Message):
     await message.answer("Пожалуйста, отправьте именно фотографию.")
-
-
-@dp.message(AdForm.title)
-async def get_title(message: Message, state: FSMContext):
-    if not message.text or not message.text.strip():
-        await message.answer("Напишите название текстом.")
-        return
-
-    await state.update_data(title=message.text.strip()[:80])
-    await state.set_state(AdForm.quantity)
-    await message.answer("🌷 Укажите количество цветов:", reply_markup=cancel_keyboard())
-
-
-@dp.message(AdForm.quantity)
-async def get_quantity(message: Message, state: FSMContext):
-    if not message.text or not message.text.strip():
-        await message.answer("Укажите количество текстом, например: 25 роз.")
-        return
-
-    await state.update_data(quantity=message.text.strip()[:50])
-    await state.set_state(AdForm.price)
-    await message.answer("💰 Укажите цену в сомах цифрами:", reply_markup=cancel_keyboard())
 
 
 @dp.message(AdForm.price)
@@ -422,9 +382,10 @@ async def get_district(message: Message, state: FSMContext):
         return
 
     await state.update_data(district=message.text)
-    await state.set_state(AdForm.phone)
+    await state.set_state(AdForm.street)
     await message.answer(
-        "📞 Укажите номер телефона для покупателей:",
+        "🏠 Теперь напишите улицу, номер дома и, если нужно, ориентир.\n"
+        "Например: ул. Ахунбаева, дом 125, рядом с магазином...",
         reply_markup=cancel_keyboard(),
     )
 
@@ -436,6 +397,21 @@ async def get_custom_district(message: Message, state: FSMContext):
         return
 
     await state.update_data(district=message.text.strip()[:100])
+    await state.set_state(AdForm.street)
+    await message.answer(
+        "🏠 Теперь напишите улицу, номер дома и, если нужно, ориентир.\n"
+        "Например: ул. Ахунбаева, дом 125, рядом с магазином...",
+        reply_markup=cancel_keyboard(),
+    )
+
+
+@dp.message(AdForm.street)
+async def get_street(message: Message, state: FSMContext):
+    if not message.text or not message.text.strip():
+        await message.answer("Напишите улицу и адрес текстом.")
+        return
+
+    await state.update_data(street=message.text.strip()[:180])
     await state.set_state(AdForm.phone)
     await message.answer(
         "📞 Укажите номер телефона для покупателей:",
@@ -559,13 +535,12 @@ async def save_and_send_application(
         return
 
     ad_data = {
-        "category": data["category"],
         "photo": data["photo"],
         "title": data["title"],
-        "quantity": data["quantity"],
         "price": data["price"],
         "description": data["description"],
         "district": data["district"],
+        "street": data["street"],
         "phone": data["phone"],
         "seller_name": message.from_user.full_name,
         "seller_username": message.from_user.username or "",
@@ -580,12 +555,11 @@ async def save_and_send_application(
 
     admin_text = (
         f"🌷 НОВАЯ ЗАЯВКА №{ad_id}\n\n"
-        f"Категория: {ad_data['category']}\n"
-        f"Название: {ad_data['title']}\n"
-        f"Количество: {ad_data['quantity']}\n"
+        f"Название букета: {ad_data['title']}\n"
         f"Цена: {ad_data['price']} сом\n"
         f"Описание: {ad_data['description']}\n"
-        f"Район / место получения: {ad_data['district']}\n"
+        f"Район: {ad_data['district']}\n"
+        f"Улица / адрес: {ad_data['street']}\n"
         f"Телефон: {ad_data['phone']}\n\n"
         f"Продавец: {ad_data['seller_name']}\n"
         f"Telegram ID: {message.from_user.id}\n\n"
@@ -749,5 +723,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-
