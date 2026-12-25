@@ -25,7 +25,7 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@SveTi_BisHkeK").strip()
 CHANNEL_LINK = os.getenv("CHANNEL_LINK", "https://t.me/SveTi_BisHkeK").strip()
 SUBSCRIPTION_CHANNEL = os.getenv("SUBSCRIPTION_CHANNEL", "@SveTi_BisHkeK").strip()
-PAYMENT_URL = "https://payqr.kg/#00020101021132680012p2p.dengi.kg01048580111299695946784410129965021675211202111302123409%D0%AD%D0%9B%D0%AC%D0%94%D0%90%D0%A0%20%D0%9E.520473995303417540105906O!Bank63041FF6"
+PAYMENT_URL = "https://payqr.kg/#00020101021132680012p2p.dengi.kg01048580111279425116786310129965021675211202121302123409%D0%AD%D0%9B%D0%AC%D0%94%D0%90%D0%A0%20%D0%9E.520473995303417540450005906O!Bank63049941"
 QR_IMAGE_URL = os.getenv("QR_IMAGE_URL", "").strip()
 DB_PATH = os.getenv("DB_PATH", "bot.db")
 
@@ -133,38 +133,56 @@ def load_font(size):
 
 
 async def make_watermarked_photo(file_id):
+    """
+    Всегда скачивает оригинал, наносит заметный диагональный водяной знак
+    и возвращает НОВЫЙ файл для публикации. Оригинал продавца не меняется.
+    """
     tg_file = await bot.get_file(file_id)
     downloaded = await bot.download_file(tg_file.file_path)
     raw = downloaded.read()
 
     image = Image.open(BytesIO(raw)).convert("RGBA")
     width, height = image.size
-    font_size = max(14, int(min(width, height) * 0.045))
+
+    # Крупный, но не закрывающий букет водяной знак.
+    font_size = max(22, int(min(width, height) * 0.060))
     font = load_font(font_size)
     text = BOT_USERNAME
 
     bbox = font.getbbox(text)
-    text_w = bbox[2] - bbox[0] + 24
-    text_h = bbox[3] - bbox[1] + 24
+    text_w = bbox[2] - bbox[0] + 36
+    text_h = bbox[3] - bbox[1] + 36
+
     layer = Image.new("RGBA", (text_w, text_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
     draw.text(
-        (12 - bbox[0], 12 - bbox[1]),
+        (18 - bbox[0], 18 - bbox[1]),
         text,
         font=font,
-        fill=(255, 255, 255, 112),
-        stroke_width=max(1, font_size // 24),
-        stroke_fill=(0, 0, 0, 48),
+        fill=(255, 255, 255, 185),
+        stroke_width=max(2, font_size // 18),
+        stroke_fill=(0, 0, 0, 115),
     )
+
     rotated = layer.rotate(28, expand=True, resample=Image.Resampling.BICUBIC)
+    # Если длинный ник шире фото — уменьшаем его, чтобы знак целиком помещался.
+    max_w = int(width * 0.92)
+    max_h = int(height * 0.30)
+    scale = min(1.0, max_w / rotated.width, max_h / rotated.height)
+    if scale < 1.0:
+        rotated = rotated.resize(
+            (max(1, int(rotated.width * scale)), max(1, int(rotated.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
+
     overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
     x = (width - rotated.width) // 2
     y = (height - rotated.height) // 2
     overlay.alpha_composite(rotated, (x, y))
-    result = Image.alpha_composite(image, overlay).convert("RGB")
 
+    result = Image.alpha_composite(image, overlay).convert("RGB")
     output = BytesIO()
-    result.save(output, format="JPEG", quality=94, optimize=True)
+    result.save(output, format="JPEG", quality=95, optimize=True)
     output.seek(0)
     return BufferedInputFile(output.read(), filename="flower_watermarked.jpg")
 
