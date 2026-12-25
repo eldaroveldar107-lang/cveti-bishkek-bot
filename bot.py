@@ -121,6 +121,7 @@ def split_photo_ids(row):
 
 # -------------------- WATERMARK --------------------
 def load_font(size):
+    # Сначала используем полноценный системный шрифт нужного размера.
     for path in (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
@@ -128,8 +129,13 @@ def load_font(size):
         try:
             return ImageFont.truetype(path, size=size)
         except OSError:
-            pass
-    return ImageFont.load_default()
+            continue
+
+    # Pillow 11 поддерживает масштабируемый встроенный шрифт.
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 async def make_watermarked_photo(file_id):
@@ -181,6 +187,7 @@ async def make_watermarked_photo(file_id):
     overlay.alpha_composite(rotated, (x, y))
 
     result = Image.alpha_composite(image, overlay).convert("RGB")
+    logger.info("Watermark rendered for photo %s (%sx%s), font=%s", file_id, width, height, font_size)
     output = BytesIO()
     result.save(output, format="JPEG", quality=95, optimize=True)
     output.seek(0)
@@ -430,9 +437,11 @@ async def show_preview(message: Message, state: FSMContext):
             [InlineKeyboardButton(text="✅ Всё верно", callback_data="confirm_ad")],
         ]),
     )
+    # Показываем продавцу ту же обработанную копию, которая будет отправлена в канал.
+    preview_photo = await make_watermarked_photo(data["photos"][0])
     await message.answer_photo(
-        data["photos"][0],
-        caption="📸 Первое фото вашего объявления. На всех фото в канале будет водяной знак.",
+        preview_photo,
+        caption=f"📸 Предпросмотр фото с водяным знаком {BOT_USERNAME}. В канале будут обработаны все фотографии.",
     )
 
 
@@ -894,7 +903,9 @@ async def approve_ad(callback: CallbackQuery):
     caption = ad_caption(data)
 
     try:
+        logger.info("Starting watermark processing for ad %s; photos=%s", ad_id, len(photos[:MAX_PHOTOS]))
         watermarked = [await make_watermarked_photo(fid) for fid in photos[:MAX_PHOTOS]]
+        logger.info("Watermark processing complete for ad %s; processed=%s", ad_id, len(watermarked))
         if len(watermarked) == 1:
             sent = await bot.send_photo(
                 CHANNEL_ID, watermarked[0], caption=caption, parse_mode="HTML"
