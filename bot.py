@@ -3,15 +3,15 @@ import asyncio
 import logging
 import os
 import sqlite3
-import tempfile
 import io
+import html
 from datetime import datetime
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup,
-    InlineKeyboardButton, BufferedInputFile
+    InlineKeyboardButton, BufferedInputFile, InputMediaPhoto
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
@@ -22,15 +22,17 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 
 
-# =========================
+# ==================================================
 # НАСТРОЙКИ
-# =========================
+# ==================================================
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.getenv("ADMIN_ID", "8952815492"))
 
-CHANNEL_ID = os.getenv("CHANNEL_ID", "@SveTi_BisHkeK")
-CHANNEL_LINK = "https://t.me/SveTi_BisHkeK"
+CHANNEL_ID = os.getenv("CHANNEL_ID", "@SveTi_BisHkeK").strip()
+CHANNEL_LINK = os.getenv(
+    "CHANNEL_LINK", "https://t.me/SveTi_BisHkeK"
+).strip()
 
 BOT_USERNAME = "@CvetiBishkekKG_bot"
 SUPPORT = "@eldarov_312"
@@ -38,79 +40,110 @@ SUPPORT = "@eldarov_312"
 POST_PRICE = 50
 MAX_PHOTOS = 5
 
-PAYMENT_URL = (
+PAYMENT_URL = os.getenv(
+    "PAYMENT_URL",
     "https://payqr.kg/#00020101021132680012p2p.dengi.kg"
     "010485801112794251167863101299650216752112021213"
     "02123409%D0%AD%D0%9B%D0%AC%D0%94%D0%90%D0%A0%20"
-    "О.520473995303417540450005906O!Bank63049941"
-)
+    "%D0%9E.520473995303417540450005906O!Bank63049941"
+).strip()
 
 PARTNER_CHANNELS = [
     "cvety_bish",
     "Second_Flower_Bish"
 ]
 
-API_ID = os.getenv("TG_API_ID", "")
-API_HASH = os.getenv("TG_API_HASH", "")
-TG_SESSION = os.getenv("TG_SESSION", "")
+API_ID = os.getenv("TG_API_ID", "").strip()
+API_HASH = os.getenv("TG_API_HASH", "").strip()
+TG_SESSION = os.getenv("TG_SESSION", "").strip()
 
 DB_PATH = os.getenv("DB_PATH", "bot.db")
 
-
-# =========================
-# БАЗА ДАННЫХ
-# =========================
-
-db = sqlite3.connect(DB_PATH, check_same_thread=False)
-db.row_factory = sqlite3.Row
-
-db.execute("""
-CREATE TABLE IF NOT EXISTS partner_posts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source TEXT,
-    source_id INTEGER,
-    text TEXT,
-    photo_path TEXT,
-    status TEXT DEFAULT 'pending',
-    created_at TEXT
-)
-""")
-
-db.execute("""
-CREATE TABLE IF NOT EXISTS users_posts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER,
-    username TEXT,
-    title TEXT,
-    price TEXT,
-    date_bought TEXT,
-    condition TEXT,
-    district TEXT,
-    address TEXT,
-    phone TEXT,
-    description TEXT,
-    photos TEXT,
-    status TEXT DEFAULT 'pending'
-)
-""")
-
-db.commit()
-
-
-# =========================
-# ЗАПУСК БОТА
-# =========================
-
 if not BOT_TOKEN:
-    raise RuntimeError("Не задан BOT_TOKEN в Railway")
+    raise RuntimeError("Не задан BOT_TOKEN в Railway Variables.")
 
-bot = Bot(BOT_TOKEN)
+if ADMIN_ID <= 0:
+    raise RuntimeError("Проверь ADMIN_ID в Railway Variables.")
+
+
+# ==================================================
+# ЛОГИ
+# ==================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s"
+)
+
+logger = logging.getLogger("flower_bot")
+
+
+# ==================================================
+# TELEGRAM BOT
+# ==================================================
+
+bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 
 
-# =========================
-# СОСТОЯНИЯ ФОРМЫ
-# =========================
+# ==================================================
+# БАЗА ДАННЫХ
+# ==================================================
+
+db = sqlite3.connect(
+    DB_PATH,
+    check_same_thread=False,
+    timeout=30
+)
+
+db.row_factory = sqlite3.Row
+
+
+def init_db():
+
+    db.execute("""
+    CREATE TABLE IF NOT EXISTS partner_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT,
+        source_id INTEGER,
+        text TEXT,
+        photo_path TEXT,
+        status TEXT DEFAULT 'pending',
+        created_at TEXT
+    )
+    """)
+
+    db.execute("""
+    CREATE TABLE IF NOT EXISTS users_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        username TEXT,
+        title TEXT,
+        price TEXT,
+        date_bought TEXT,
+        condition TEXT,
+        district TEXT,
+        address TEXT,
+        phone TEXT,
+        description TEXT,
+        photos TEXT,
+        status TEXT DEFAULT 'pending'
+    )
+    """)
+
+    db.execute("""
+    CREATE TABLE IF NOT EXISTS bot_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+    )
+    """)
+
+    db.commit()
+
+
+# ==================================================
+# СОСТОЯНИЯ
+# ==================================================
 
 class AdForm(StatesGroup):
     title = State()
@@ -122,47 +155,75 @@ class AdForm(StatesGroup):
     phone = State()
     description = State()
     photos = State()
+    receipt = State()
 
 
-# =========================
-# КНОПКИ
-# =========================
+# ==================================================
+# КЛАВИАТУРЫ
+# ==================================================
 
 def main_keyboard():
+
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="🌸 Разместить объявление",
-            callback_data="new_ad"
-        )],
-        [InlineKeyboardButton(
-            text="📢 Смотреть объявления",
-            url=CHANNEL_LINK
-        )],
-        [InlineKeyboardButton(
-            text="ℹ️ Как это работает",
-            callback_data="how"
-        )],
-        [InlineKeyboardButton(
-            text="☎️ Поддержка",
-            url="https://t.me/" + SUPPORT.replace("@", "")
-        )]
+        [
+            InlineKeyboardButton(
+                text="🌸 Разместить объявление",
+                callback_data="new_ad"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="📢 Смотреть объявления",
+                url=CHANNEL_LINK
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="ℹ️ Как это работает",
+                callback_data="how"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="☎️ Поддержка",
+                url="https://t.me/" + SUPPORT.lstrip("@")
+            )
+        ]
     ])
 
 
 def subscription_keyboard():
+
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="📢 Подписаться на канал",
-            url=CHANNEL_LINK
-        )],
-        [InlineKeyboardButton(
-            text="✅ Я подписался — проверить",
-            callback_data="check_sub"
-        )]
+        [
+            InlineKeyboardButton(
+                text="📢 Подписаться на канал",
+                url=CHANNEL_LINK
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="✅ Я подписался — проверить",
+                callback_data="check_sub"
+            )
+        ]
+    ])
+
+
+def payment_keyboard():
+
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(
+                text=f"💳 Оплатить {POST_PRICE} сом",
+                url=PAYMENT_URL
+            )
+        ]
     ])
 
 
 def admin_keyboard(post_id):
+
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(
@@ -178,225 +239,445 @@ def admin_keyboard(post_id):
 
 
 def partner_keyboard(post_id):
+
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="✅ Разрешение получено — опубликовать",
-            callback_data=f"partner_publish_{post_id}"
-        )],
-        [InlineKeyboardButton(
-            text="⏳ Ожидаю разрешения",
-            callback_data=f"partner_wait_{post_id}"
-        )],
-        [InlineKeyboardButton(
-            text="❌ Отклонить",
-            callback_data=f"partner_reject_{post_id}"
-        )]
+        [
+            InlineKeyboardButton(
+                text="✅ Разрешение получено — опубликовать",
+                callback_data=f"partner_publish_{post_id}"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏳ Ожидаю разрешения",
+                callback_data=f"partner_wait_{post_id}"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="❌ Отклонить",
+                callback_data=f"partner_reject_{post_id}"
+            )
+        ]
     ])
 
 
-# =========================
-# ПРОВЕРКА ПОДПИСКИ
-# =========================
+# ==================================================
+# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# ==================================================
+
+def esc(value):
+    return html.escape(str(value or ""), quote=False)
+
 
 async def is_subscribed(user_id):
+
     try:
         member = await bot.get_chat_member(
-            CHANNEL_ID, user_id
+            CHANNEL_ID,
+            user_id
         )
+
         return member.status not in ("left", "kicked")
+
     except Exception:
+        logger.exception("Ошибка проверки подписки")
         return False
 
 
-# =========================
+def get_user_post(post_id):
+
+    return db.execute(
+        "SELECT * FROM users_posts WHERE id=?",
+        (post_id,)
+    ).fetchone()
+
+
+def get_partner_post(post_id):
+
+    return db.execute(
+        "SELECT * FROM partner_posts WHERE id=?",
+        (post_id,)
+    ).fetchone()
+
+
+# ==================================================
 # ВОДЯНОЙ ЗНАК
-# =========================
+# ==================================================
 
 def watermark_image(image_bytes):
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
 
-    watermark = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(watermark)
+    image = Image.open(
+        io.BytesIO(image_bytes)
+    ).convert("RGBA")
+
+    width, height = image.size
+
+    font_size = max(18, int(min(width, height) * 0.045))
 
     try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 28)
+        font = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            font_size
+        )
     except Exception:
         font = ImageFont.load_default()
+
+    layer = Image.new(
+        "RGBA",
+        image.size,
+        (0, 0, 0, 0)
+    )
+
+    draw = ImageDraw.Draw(layer)
 
     text = BOT_USERNAME
 
     draw.text(
-        (20, image.height // 2),
+        (20, height // 2),
         text,
         font=font,
-        fill=(255, 255, 255, 150),
-        stroke_width=1,
-        stroke_fill=(0, 0, 0, 90)
+        fill=(255, 255, 255, 170),
+        stroke_width=2,
+        stroke_fill=(0, 0, 0, 130)
     )
 
-    watermark = watermark.rotate(
-        25, expand=False
+    layer = layer.rotate(
+        25,
+        resample=Image.Resampling.BICUBIC
     )
 
-    result = Image.alpha_composite(image, watermark)
+    result = Image.alpha_composite(
+        image,
+        layer
+    )
 
     output = io.BytesIO()
-    result.convert("RGB").save(output, format="JPEG", quality=90)
+
+    result.convert("RGB").save(
+        output,
+        format="JPEG",
+        quality=92,
+        optimize=True
+    )
 
     return output.getvalue()
 
 
-# =========================
-# ФОРМАТ ОБЪЯВЛЕНИЯ
-# =========================
+async def get_watermarked_photo(file_id):
+
+    tg_file = await bot.get_file(file_id)
+
+    buffer = io.BytesIO()
+
+    await bot.download_file(
+        tg_file.file_path,
+        destination=buffer
+    )
+
+    marked = watermark_image(buffer.getvalue())
+
+    return BufferedInputFile(
+        marked,
+        filename="flower.jpg"
+    )
+
+
+# ==================================================
+# ФОРМАТ ОБЪЯВЛЕНИЙ
+# ==================================================
 
 def format_ad(data):
+
     return (
-        f"🌸 <b>{data['title']}</b>\n\n"
-        f"💰 Цена: {data['price']}\n"
-        f"📅 Дата покупки: {data['date_bought']}\n"
-        f"🌷 Состояние: {data['condition']}\n"
-        f"📍 Район: {data['district']}\n"
-        f"🏠 Адрес: {data['address']}\n"
-        f"📞 Телефон: {data['phone']}\n\n"
-        f"📝 Описание: {data['description']}\n\n"
-        f"📢 Перепродажа цветов Бишкек 🇰🇬\n"
+        f"🌸 <b>{esc(data['title'])}</b>\n\n"
+        f"💰 Цена: {esc(data['price'])}\n"
+        f"📅 Дата покупки: {esc(data['date_bought'])}\n"
+        f"🌷 Состояние: {esc(data['condition'])}\n"
+        f"📍 Район: {esc(data['district'])}\n"
+        f"🏠 Адрес: {esc(data['address'])}\n"
+        f"📞 Телефон: {esc(data['phone'])}\n\n"
+        f"📝 Описание:\n{esc(data['description'])}\n\n"
+        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
         f"🤖 {BOT_USERNAME}"
     )
 
 
-# =========================
+def format_partner_text(text):
+
+    return (
+        "🌸 <b>Объявление</b>\n\n"
+        f"{esc(text or 'Не указано')}\n\n"
+        "📍 Район: Не указан\n"
+        "🏠 Адрес: Не указан\n"
+        "📞 Телефон: Уточняйте у продавца\n\n"
+        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
+        f"🤖 {BOT_USERNAME}"
+    )
+
+
+# ==================================================
 # START
-# =========================
+# ==================================================
 
 @dp.message(CommandStart())
 async def start(message: Message, state: FSMContext):
+
     await state.clear()
 
     await message.answer(
-        "🌸 Добро пожаловать!\n\n"
+        "🌸 <b>Добро пожаловать!</b>\n\n"
+        "🇰🇬 Перепродажа цветов Бишкек.\n\n"
         "Здесь можно купить или продать цветы, "
-        "мишек, подарки и другие товары.\n\n"
-        "Размещение объявления — 50 сом.",
-        reply_markup=main_keyboard()
+        "букеты, подарки и другие товары.\n\n"
+        f"💳 Стоимость размещения — {POST_PRICE} сом.\n\n"
+        "Выберите нужный раздел:",
+        reply_markup=main_keyboard(),
+        parse_mode="HTML"
     )
 
 
 @dp.callback_query(F.data == "how")
 async def how(callback: CallbackQuery):
+
     await callback.message.answer(
-        "🌸 Как разместить объявление:\n\n"
-        "1. Заполните форму.\n"
-        "2. Подпишитесь на наш канал.\n"
-        "3. Оплатите 50 сом.\n"
-        "4. Отправьте чек.\n"
-        "5. Дождитесь проверки администратора.\n\n"
-        "После одобрения объявление появится в канале."
+        "🌸 <b>Как разместить объявление?</b>\n\n"
+        "1. Заполните анкету.\n"
+        "2. Добавьте фотографии.\n"
+        "3. Подпишитесь на канал.\n"
+        f"4. Оплатите {POST_PRICE} сом.\n"
+        "5. Отправьте чек.\n"
+        "6. Дождитесь проверки администратора.\n\n"
+        "После подтверждения оплаты объявление "
+        "появится в нашем канале.",
+        parse_mode="HTML"
     )
+
     await callback.answer()
 
 
-# =========================
+# ==================================================
 # СОЗДАНИЕ ОБЪЯВЛЕНИЯ
-# =========================
+# ==================================================
 
 @dp.callback_query(F.data == "new_ad")
 async def new_ad(callback: CallbackQuery, state: FSMContext):
+
     await state.clear()
+
+    await state.update_data(photos=[])
 
     await state.set_state(AdForm.title)
 
     await callback.message.answer(
-        "🌸 Напишите название товара:"
+        "🌸 <b>Шаг 1 из 9</b>\n\n"
+        "Напишите название товара или букета:",
+        parse_mode="HTML"
     )
+
     await callback.answer()
 
 
 @dp.message(AdForm.title)
 async def title_step(message: Message, state: FSMContext):
-    await state.update_data(title=message.text)
+
+    if not message.text or len(message.text.strip()) < 2:
+        await message.answer("Введите название текстом.")
+        return
+
+    await state.update_data(
+        title=message.text.strip()[:120]
+    )
+
     await state.set_state(AdForm.price)
-    await message.answer("💰 Укажите цену:")
+
+    await message.answer(
+        "💰 <b>Шаг 2 из 9</b>\n\nУкажите цену в сомах:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.price)
 async def price_step(message: Message, state: FSMContext):
-    await state.update_data(price=message.text)
+
+    if not message.text or not message.text.strip():
+        await message.answer("Укажите цену.")
+        return
+
+    await state.update_data(
+        price=message.text.strip()[:100]
+    )
+
     await state.set_state(AdForm.date_bought)
-    await message.answer("📅 Когда купили товар? Если неизвестно, напишите «Не указано».")
+
+    await message.answer(
+        "📅 <b>Шаг 3 из 9</b>\n\n"
+        "Когда купили товар? Если неизвестно, напишите «Не указано».",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.date_bought)
 async def date_step(message: Message, state: FSMContext):
-    await state.update_data(date_bought=message.text)
+
+    if not message.text:
+        await message.answer("Введите дату или «Не указано».")
+        return
+
+    await state.update_data(
+        date_bought=message.text.strip()[:100]
+    )
+
     await state.set_state(AdForm.condition)
-    await message.answer("🌷 Укажите состояние товара:")
+
+    await message.answer(
+        "🌷 <b>Шаг 4 из 9</b>\n\n"
+        "Укажите состояние и свежесть цветов:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.condition)
 async def condition_step(message: Message, state: FSMContext):
-    await state.update_data(condition=message.text)
+
+    if not message.text:
+        await message.answer("Опишите состояние товара.")
+        return
+
+    await state.update_data(
+        condition=message.text.strip()[:250]
+    )
+
     await state.set_state(AdForm.district)
-    await message.answer("📍 Укажите район:")
+
+    await message.answer(
+        "📍 <b>Шаг 5 из 9</b>\n\n"
+        "Укажите район или жилмассив Бишкека:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.district)
 async def district_step(message: Message, state: FSMContext):
-    await state.update_data(district=message.text)
+
+    if not message.text:
+        await message.answer("Укажите район.")
+        return
+
+    await state.update_data(
+        district=message.text.strip()[:100]
+    )
+
     await state.set_state(AdForm.address)
-    await message.answer("🏠 Укажите улицу или адрес:")
+
+    await message.answer(
+        "🏠 <b>Шаг 6 из 9</b>\n\n"
+        "Укажите улицу, номер дома или ориентир:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.address)
 async def address_step(message: Message, state: FSMContext):
-    await state.update_data(address=message.text)
+
+    if not message.text:
+        await message.answer("Укажите адрес.")
+        return
+
+    await state.update_data(
+        address=message.text.strip()[:180]
+    )
+
     await state.set_state(AdForm.phone)
-    await message.answer("📞 Укажите номер телефона продавца:")
+
+    await message.answer(
+        "📞 <b>Шаг 7 из 9</b>\n\n"
+        "Укажите номер телефона продавца:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.phone)
 async def phone_step(message: Message, state: FSMContext):
-    await state.update_data(phone=message.text)
+
+    if not message.text:
+        await message.answer("Введите номер телефона.")
+        return
+
+    digits = "".join(
+        x for x in message.text if x.isdigit()
+    )
+
+    if len(digits) < 7:
+        await message.answer("Проверьте номер телефона.")
+        return
+
+    await state.update_data(
+        phone=message.text.strip()[:50]
+    )
+
     await state.set_state(AdForm.description)
-    await message.answer("📝 Напишите описание товара:")
+
+    await message.answer(
+        "📝 <b>Шаг 8 из 9</b>\n\n"
+        "Напишите описание товара для покупателей:",
+        parse_mode="HTML"
+    )
 
 
 @dp.message(AdForm.description)
 async def description_step(message: Message, state: FSMContext):
-    await state.update_data(description=message.text)
+
+    if not message.text:
+        await message.answer("Напишите описание текстом.")
+        return
+
+    await state.update_data(
+        description=message.text.strip()[:700]
+    )
+
     await state.set_state(AdForm.photos)
-    await state.update_data(photos=[])
 
     await message.answer(
-        "📸 Отправьте фотографии товара.\n"
-        "Можно отправить до 5 фотографий.\n"
-        "Когда закончите, напишите ГОТОВО."
+        "📸 <b>Шаг 9 из 9</b>\n\n"
+        f"Отправьте от 1 до {MAX_PHOTOS} фотографий.\n\n"
+        "Когда закончите, напишите ГОТОВО.",
+        parse_mode="HTML"
     )
 
 
+# ==================================================
+# ФОТОГРАФИИ
+# ==================================================
+
 @dp.message(AdForm.photos, F.photo)
 async def photo_step(message: Message, state: FSMContext):
+
     data = await state.get_data()
+
     photos = data.get("photos", [])
 
     if len(photos) >= MAX_PHOTOS:
-        await message.answer("Можно отправить максимум 5 фотографий.")
+        await message.answer(
+            f"Можно отправить максимум {MAX_PHOTOS} фотографий."
+        )
         return
 
     photos.append(message.photo[-1].file_id)
+
     await state.update_data(photos=photos)
 
     await message.answer(
-        f"Фото добавлено: {len(photos)}/{MAX_PHOTOS}. "
+        f"✅ Фото добавлено: {len(photos)}/{MAX_PHOTOS}.\n"
         "Отправьте ещё или напишите ГОТОВО."
     )
 
 
-@dp.message(AdForm.photos, F.text)
-async def finish_photos(message: Message, state: FSMContext):
-    if message.text.upper() != "ГОТОВО":
-        await message.answer("Отправьте фото или напишите ГОТОВО.")
-        return
+# ==================================================
+# ПОДПИСКА И ОПЛАТА
+# ==================================================
+
+async def begin_payment(message: Message, state: FSMContext):
 
     data = await state.get_data()
 
@@ -404,84 +685,143 @@ async def finish_photos(message: Message, state: FSMContext):
         await message.answer("Сначала отправьте хотя бы одно фото.")
         return
 
-    if not await is_subscribed(message.from_user.id):
+    await state.set_state(AdForm.receipt)
+
+    await message.answer(
+        f"💳 <b>Оплата размещения — {POST_PRICE} сом.</b>\n\n"
+        "Нажмите кнопку оплаты.\n\n"
+        "После перевода отправьте фотографию чека "
+        "или PDF-файл сюда в бот.\n\n"
+        "⚠️ Администратор вручную проверит поступление денег.",
+        reply_markup=payment_keyboard(),
+        parse_mode="HTML"
+    )
+
+
+@dp.message(AdForm.photos, F.text)
+async def finish_photos(message: Message, state: FSMContext):
+
+    if message.text.strip().upper() != "ГОТОВО":
         await message.answer(
-            "Чтобы разместить объявление, подпишитесь на наш канал.",
-            reply_markup=subscription_keyboard()
+            "Отправьте фотографию или напишите ГОТОВО."
         )
         return
 
-    await state.update_data(photos=data["photos"])
+    data = await state.get_data()
 
-    await message.answer(
-        "💳 Стоимость размещения — 50 сом.\n\n"
-        "Нажмите кнопку оплаты, затем отправьте чек.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(
-                text="💳 Оплатить 50 сом",
-                url=PAYMENT_URL
-            )]
-        ])
-    )
+    if not data.get("photos"):
+        await message.answer(
+            "Сначала отправьте хотя бы одну фотографию."
+        )
+        return
 
-    await state.clear()
-    await state.set_state(None)
+    if not await is_subscribed(message.from_user.id):
 
-    await bot.send_message(
-        message.from_user.id,
-        "После оплаты отправьте сюда скриншот чека."
-    )
+        await message.answer(
+            "🌸 <b>Для размещения объявления необходимо "
+            "подписаться на наш канал.</b>\n\n"
+            "После подписки нажмите кнопку проверки.",
+            reply_markup=subscription_keyboard(),
+            parse_mode="HTML"
+        )
 
-    # Данные формы сохраняются до получения чека.
-    await save_draft(message.from_user.id, data)
+        return
 
-
-# =========================
-# ЧЕРНОВИКИ И ОПЛАТА
-# =========================
-
-drafts = {}
-
-
-async def save_draft(user_id, data):
-    drafts[user_id] = data
+    await begin_payment(message, state)
 
 
 @dp.callback_query(F.data == "check_sub")
-async def check_sub(callback: CallbackQuery):
-    if await is_subscribed(callback.from_user.id):
-        await callback.message.answer(
-            "✅ Подписка подтверждена. Продолжайте размещение."
+async def check_sub(callback: CallbackQuery, state: FSMContext):
+
+    current = await state.get_state()
+
+    if current != AdForm.photos.state:
+        await callback.answer(
+            "Начните или продолжите заполнение объявления.",
+            show_alert=True
         )
-    else:
-        await callback.message.answer(
-            "❌ Подписка пока не обнаружена. Подпишитесь и проверьте снова.",
-            reply_markup=subscription_keyboard()
-        )
-    await callback.answer()
-
-
-@dp.message(F.photo)
-async def receive_receipt(message: Message):
-    user_id = message.from_user.id
-
-    if user_id not in drafts:
         return
 
+    if not await is_subscribed(callback.from_user.id):
+
+        await callback.answer(
+            "Подписка пока не обнаружена.",
+            show_alert=True
+        )
+        return
+
+    data = await state.get_data()
+
+    if not data.get("photos"):
+        await callback.answer(
+            "Сначала добавьте фотографии и напишите ГОТОВО.",
+            show_alert=True
+        )
+        return
+
+    await callback.answer("Подписка подтверждена!")
+
+    await callback.message.answer(
+        "✅ Подписка подтверждена!"
+    )
+
+    await begin_payment(callback.message, state)
+
+
+# ==================================================
+# ПОЛУЧЕНИЕ ЧЕКА
+# ==================================================
+
+@dp.message(AdForm.receipt, F.photo | F.document)
+async def receive_receipt(message: Message, state: FSMContext):
+
+    user_id = message.from_user.id
+
     if not await is_subscribed(user_id):
+
+        await state.set_state(AdForm.photos)
+
         await message.answer(
             "Сначала подпишитесь на канал.",
             reply_markup=subscription_keyboard()
         )
         return
 
-    data = drafts[user_id]
+    data = await state.get_data()
+
+    required = [
+        "title", "price", "date_bought", "condition",
+        "district", "address", "phone", "description", "photos"
+    ]
+
+    if any(not data.get(key) for key in required):
+        await message.answer(
+            "⚠️ Данные объявления потеряны. "
+            "Начните заполнение заново командой /start."
+        )
+        await state.clear()
+        return
+
+    if message.document:
+        if message.document.mime_type != "application/pdf":
+            await message.answer(
+                "Отправьте чек фотографией или PDF-документом."
+            )
+            return
+
+        receipt_type = "document"
+        receipt_id = message.document.file_id
+
+    else:
+        receipt_type = "photo"
+        receipt_id = message.photo[-1].file_id
 
     cursor = db.execute("""
         INSERT INTO users_posts
         (user_id, username, title, price, date_bought,
-         condition, district, address, phone, description, photos)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         condition, district, address, phone, description,
+         photos, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
     """, (
         user_id,
         message.from_user.username or "",
@@ -497,141 +837,249 @@ async def receive_receipt(message: Message):
     ))
 
     db.commit()
+
     post_id = cursor.lastrowid
 
     caption = format_ad(data)
 
-    await bot.send_message(
-        ADMIN_ID,
-        f"💳 <b>Новая заявка №{post_id}</b>\n"
-        f"От пользователя: {user_id}\n\n"
-        f"{caption}\n\n"
-        f"Чек приложен следующим сообщением.",
-        reply_markup=admin_keyboard(post_id)
-    )
+    try:
 
-    await bot.send_photo(
-        ADMIN_ID,
-        message.photo[-1].file_id,
-        caption="🧾 Чек об оплате"
-    )
+        await bot.send_message(
+            ADMIN_ID,
+            f"💳 <b>НОВАЯ ЗАЯВКА №{post_id}</b>\n\n"
+            f"{caption}\n\n"
+            f"👤 Продавец: {esc(message.from_user.full_name)}\n"
+            f"🆔 ID: <code>{user_id}</code>\n\n"
+            f"💰 Проверьте поступление {POST_PRICE} сом вручную.",
+            reply_markup=admin_keyboard(post_id),
+            parse_mode="HTML"
+        )
 
-    for photo_id in data["photos"][:1]:
-        await bot.send_photo(ADMIN_ID, photo_id)
+        if receipt_type == "photo":
+            await bot.send_photo(
+                ADMIN_ID,
+                receipt_id,
+                caption=f"🧾 Чек заявки №{post_id}"
+            )
+        else:
+            await bot.send_document(
+                ADMIN_ID,
+                receipt_id,
+                caption=f"🧾 Чек заявки №{post_id}"
+            )
 
-    drafts.pop(user_id, None)
+    except Exception:
+
+        logger.exception("Ошибка отправки заявки администратору")
+
+        db.execute(
+            "UPDATE users_posts SET status='pending' WHERE id=?",
+            (post_id,)
+        )
+        db.commit()
+
+        await message.answer(
+            "⚠️ Не удалось отправить заявку администратору. "
+            "Попробуйте позже или обратитесь в поддержку."
+        )
+        return
+
+    await state.clear()
 
     await message.answer(
-        "✅ Чек получен! Администратор проверит оплату "
-        "и рассмотрит объявление."
+        f"✅ <b>Заявка №{post_id} принята!</b>\n\n"
+        "Администратор проверит оплату.\n"
+        "После подтверждения объявление появится в канале.",
+        reply_markup=main_keyboard(),
+        parse_mode="HTML"
     )
 
 
-# =========================
-# ПУБЛИКАЦИЯ КЛИЕНТСКИХ ЗАЯВОК
-# =========================
+# ==================================================
+# ПУБЛИКАЦИЯ ПОЛЬЗОВАТЕЛЬСКИХ ОБЪЯВЛЕНИЙ
+# ==================================================
 
 @dp.callback_query(F.data.startswith("approve_"))
 async def approve_post(callback: CallbackQuery):
+
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("Нет доступа.")
+        await callback.answer("Нет доступа.", show_alert=True)
         return
 
-    post_id = int(callback.data.split("_")[1])
+    try:
+        post_id = int(callback.data.split("_", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный номер.")
+        return
 
-    row = db.execute(
-        "SELECT * FROM users_posts WHERE id=?",
-        (post_id,)
-    ).fetchone()
+    row = get_user_post(post_id)
 
     if not row:
         await callback.answer("Объявление не найдено.")
         return
 
-    data = dict(row)
-    caption = format_ad(data)
-
-    photo_ids = data["photos"].split(",")
-
-    photo_file = await bot.get_file(photo_ids[0])
-    downloaded = await bot.download_file(photo_file.file_path)
-    photo_bytes = downloaded.read()
-
-    marked = watermark_image(photo_bytes)
-
-    await bot.send_photo(
-        CHANNEL_ID,
-        BufferedInputFile(marked, filename="advertisement.jpg"),
-        caption=caption,
-        parse_mode="HTML"
-    )
+    if row["status"] != "pending":
+        await callback.answer(
+            "Эта заявка уже обработана.",
+            show_alert=True
+        )
+        return
 
     db.execute(
-        "UPDATE users_posts SET status='published' WHERE id=?",
+        "UPDATE users_posts SET status='publishing' WHERE id=?",
         (post_id,)
     )
     db.commit()
 
-    await bot.send_message(
-        data["user_id"],
-        "🎉 Ваше объявление опубликовано в нашем канале!"
-    )
+    data = dict(row)
 
-    await callback.message.answer("✅ Опубликовано.")
-    await callback.answer()
+    photo_ids = [
+        item for item in data["photos"].split(",") if item
+    ][:MAX_PHOTOS]
 
+    try:
 
-@dp.callback_query(F.data.startswith("reject_"))
-async def reject_post(callback: CallbackQuery):
-    if callback.from_user.id != ADMIN_ID:
-        await callback.answer("Нет доступа.")
-        return
+        if not photo_ids:
+            raise RuntimeError("В заявке нет фотографий.")
 
-    post_id = int(callback.data.split("_")[1])
+        watermarked = []
 
-    row = db.execute(
-        "SELECT user_id FROM users_posts WHERE id=?",
-        (post_id,)
-    ).fetchone()
+        for photo_id in photo_ids:
+            watermarked.append(
+                await get_watermarked_photo(photo_id)
+            )
 
-    if row:
+        caption = format_ad(data)
+
+        if len(watermarked) == 1:
+
+            await bot.send_photo(
+                CHANNEL_ID,
+                watermarked[0],
+                caption=caption,
+                parse_mode="HTML"
+            )
+
+        else:
+
+            media = []
+
+            for index, photo in enumerate(watermarked):
+
+                if index == 0:
+                    media.append(
+                        InputMediaPhoto(
+                            media=photo,
+                            caption=caption,
+                            parse_mode="HTML"
+                        )
+                    )
+                else:
+                    media.append(
+                        InputMediaPhoto(media=photo)
+                    )
+
+            await bot.send_media_group(
+                CHANNEL_ID,
+                media
+            )
+
         db.execute(
-            "UPDATE users_posts SET status='rejected' WHERE id=?",
+            "UPDATE users_posts SET status='published' WHERE id=?",
             (post_id,)
         )
         db.commit()
 
-        await bot.send_message(
-            row["user_id"],
-            "❌ Ваше объявление отклонено. "
-            "По вопросам обратитесь к администратору."
+        try:
+            await bot.send_message(
+                data["user_id"],
+                f"🎉 Ваше объявление №{post_id} опубликовано!\n\n"
+                f"📢 {CHANNEL_LINK}"
+            )
+        except Exception:
+            logger.exception("Не удалось уведомить продавца")
+
+        await callback.message.answer(
+            f"✅ Заявка №{post_id} опубликована."
         )
 
-    await callback.message.answer("Заявка отклонена.")
-    await callback.answer()
+        await callback.answer("Опубликовано!")
+
+    except Exception:
+
+        logger.exception("Ошибка публикации заявки %s", post_id)
+
+        db.execute(
+            "UPDATE users_posts SET status='pending' WHERE id=?",
+            (post_id,)
+        )
+        db.commit()
+
+        await callback.answer(
+            "Ошибка публикации. Проверьте права бота в канале.",
+            show_alert=True
+        )
 
 
-# =========================
-# ПАРТНЁРСКИЙ МОНИТОРИНГ
-# =========================
+@dp.callback_query(F.data.startswith("reject_"))
+async def reject_post(callback: CallbackQuery):
 
-def format_partner_text(text):
-    text = text.strip() if text else "Не указано"
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
 
-    return (
-        "🌸 <b>Объявление</b>\n\n"
-        f"{text}\n\n"
-        "📍 Район: Не указано\n"
-        "🏠 Адрес: Не указано\n"
-        "📞 Телефон: Не указан\n"
-        "📅 Дата покупки: Не указана\n"
-        "🌷 Состояние: Не указано\n\n"
-        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
-        f"🤖 {BOT_USERNAME}"
+    try:
+        post_id = int(callback.data.split("_", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный номер.")
+        return
+
+    row = get_user_post(post_id)
+
+    if not row or row["status"] != "pending":
+        await callback.answer(
+            "Заявка не найдена или уже обработана.",
+            show_alert=True
+        )
+        return
+
+    db.execute(
+        "UPDATE users_posts SET status='rejected' WHERE id=?",
+        (post_id,)
+    )
+    db.commit()
+
+    try:
+        await bot.send_message(
+            row["user_id"],
+            "❌ Ваше объявление отклонено.\n"
+            f"По вопросам обращайтесь: {SUPPORT}"
+        )
+    except Exception:
+        logger.exception("Не удалось уведомить пользователя")
+
+    await callback.message.answer(
+        f"❌ Заявка №{post_id} отклонена."
     )
 
+    await callback.answer("Готово.")
 
-async def send_partner_to_admin(source, source_id, text, photo_path=None):
+
+# ==================================================
+# ПАРТНЁРСКИЕ ОБЪЯВЛЕНИЯ
+# ==================================================
+
+def save_partner_post(source, source_id, text, photo_path):
+
+    existing = db.execute("""
+        SELECT id FROM partner_posts
+        WHERE source=? AND source_id=?
+    """, (source, source_id)).fetchone()
+
+    if existing:
+        logger.info("Партнёрский пост уже существует: %s", source_id)
+        return None
+
     cursor = db.execute("""
         INSERT INTO partner_posts
         (source, source_id, text, photo_path, status, created_at)
@@ -645,26 +1093,59 @@ async def send_partner_to_admin(source, source_id, text, photo_path=None):
     ))
 
     db.commit()
-    post_id = cursor.lastrowid
+
+    return cursor.lastrowid
+
+
+async def send_partner_to_admin(
+    source,
+    source_id,
+    text,
+    photo_path=None
+):
+
+    post_id = save_partner_post(
+        source,
+        source_id,
+        text,
+        photo_path
+    )
+
+    if post_id is None:
+        return
+
+    link = (
+        f"https://t.me/{source}/{source_id}"
+        if source and not str(source).startswith("-")
+        else "Ссылка недоступна"
+    )
 
     caption = (
-        "📥 <b>Новое объявление из партнёрского канала</b>\n\n"
-        f"Источник: @{source}\n"
-        f"Ссылка: https://t.me/{source}/{source_id}\n\n"
+        "📥 <b>НОВОЕ ПАРТНЁРСКОЕ ОБЪЯВЛЕНИЕ</b>\n\n"
+        f"Источник: @{esc(source)}\n"
+        f"Ссылка: {esc(link)}\n\n"
         f"{format_partner_text(text)}\n\n"
-        "⚠️ Сначала получите разрешение владельца объявления."
+        "⚠️ Перед публикацией необходимо получить "
+        "разрешение владельца объявления."
     )
 
     if photo_path and os.path.exists(photo_path):
+
         with open(photo_path, "rb") as photo:
+
             await bot.send_photo(
                 ADMIN_ID,
-                BufferedInputFile(photo.read(), filename="partner.jpg"),
+                BufferedInputFile(
+                    photo.read(),
+                    filename="partner.jpg"
+                ),
                 caption=caption,
                 reply_markup=partner_keyboard(post_id),
                 parse_mode="HTML"
             )
+
     else:
+
         await bot.send_message(
             ADMIN_ID,
             caption,
@@ -674,12 +1155,19 @@ async def send_partner_to_admin(source, source_id, text, photo_path=None):
         )
 
 
+# ==================================================
+# TELETHON МОНИТОРИНГ
+# ==================================================
+
 async def partner_monitor():
+
     if not API_ID or not API_HASH or not TG_SESSION:
-        logging.warning(
-            "Партнёрский мониторинг не запущен: "
+
+        logger.warning(
+            "Партнёрский мониторинг выключен: "
             "нет TG_API_ID, TG_API_HASH или TG_SESSION."
         )
+
         return
 
     client = TelegramClient(
@@ -688,141 +1176,255 @@ async def partner_monitor():
         API_HASH
     )
 
-    await client.start()
+    try:
 
-    @client.on(events.NewMessage(chats=PARTNER_CHANNELS))
-    async def handler(event):
-        try:
-            chat = await event.get_chat()
-            source = chat.username or str(chat.id)
-            text = event.raw_text or ""
+        await client.start()
 
-            photo_path = None
+        os.makedirs("partner_photos", exist_ok=True)
 
-            if event.message.photo:
-                os.makedirs("partner_photos", exist_ok=True)
-                photo_path = await event.message.download_media(
-                    file=f"partner_photos/{event.id}.jpg"
+        @client.on(events.NewMessage(chats=PARTNER_CHANNELS))
+        async def handler(event):
+
+            try:
+
+                chat = await event.get_chat()
+
+                source = chat.username or str(chat.id)
+
+                text = event.raw_text or ""
+
+                photo_path = None
+
+                if event.message.photo:
+
+                    photo_path = await event.message.download_media(
+                        file=f"partner_photos/{event.id}.jpg"
+                    )
+
+                await send_partner_to_admin(
+                    source,
+                    event.id,
+                    text,
+                    photo_path
                 )
 
-            await send_partner_to_admin(
-                source,
-                event.id,
-                text,
-                photo_path
-            )
+            except Exception:
 
-        except Exception:
-            logging.exception("Ошибка обработки партнёрского поста")
+                logger.exception(
+                    "Ошибка обработки партнёрского объявления"
+                )
 
-    logging.info("Мониторинг партнёрских каналов запущен.")
-    await client.run_until_disconnected()
+        logger.info("Партнёрский мониторинг запущен.")
+
+        await client.run_until_disconnected()
+
+    except Exception:
+
+        logger.exception("Ошибка Telethon мониторинга")
+
+    finally:
+
+        await client.disconnect()
 
 
-# =========================
-# ПУБЛИКАЦИЯ ПАРТНЁРСКОГО ОБЪЯВЛЕНИЯ
-# =========================
+# ==================================================
+# ПУБЛИКАЦИЯ ПАРТНЁРСКИХ ОБЪЯВЛЕНИЙ
+# ==================================================
 
 @dp.callback_query(F.data.startswith("partner_publish_"))
 async def partner_publish(callback: CallbackQuery):
+
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("Нет доступа.")
+        await callback.answer("Нет доступа.", show_alert=True)
         return
 
-    post_id = int(callback.data.split("_")[-1])
+    try:
+        post_id = int(callback.data.rsplit("_", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный номер.")
+        return
 
-    row = db.execute(
-        "SELECT * FROM partner_posts WHERE id=?",
-        (post_id,)
-    ).fetchone()
+    row = get_partner_post(post_id)
 
     if not row:
         await callback.answer("Объявление не найдено.")
         return
 
-    if row["status"] == "published":
-        await callback.answer("Уже опубликовано.")
+    if row["status"] not in ("pending", "waiting"):
+        await callback.answer(
+            "Объявление уже обработано.",
+            show_alert=True
+        )
         return
 
-    caption = format_partner_text(row["text"])
-
-    photo_path = row["photo_path"]
-
-    if photo_path and os.path.exists(photo_path):
-        with open(photo_path, "rb") as photo:
-            marked = watermark_image(photo.read())
-
-        await bot.send_photo(
-            CHANNEL_ID,
-            BufferedInputFile(marked, filename="partner.jpg"),
-            caption=caption,
-            parse_mode="HTML"
-        )
-    else:
-        await bot.send_message(
-            CHANNEL_ID,
-            caption,
-            parse_mode="HTML",
-            disable_web_page_preview=True
-        )
-
     db.execute(
-        "UPDATE partner_posts SET status='published' WHERE id=?",
+        "UPDATE partner_posts SET status='publishing' WHERE id=?",
         (post_id,)
     )
     db.commit()
 
-    await callback.message.answer("✅ Партнёрское объявление опубликовано.")
-    await callback.answer()
+    caption = format_partner_text(row["text"])
+
+    try:
+
+        photo_path = row["photo_path"]
+
+        if photo_path and os.path.exists(photo_path):
+
+            with open(photo_path, "rb") as photo:
+
+                marked = watermark_image(photo.read())
+
+            await bot.send_photo(
+                CHANNEL_ID,
+                BufferedInputFile(
+                    marked,
+                    filename="partner.jpg"
+                ),
+                caption=caption,
+                parse_mode="HTML"
+            )
+
+        else:
+
+            await bot.send_message(
+                CHANNEL_ID,
+                caption,
+                parse_mode="HTML",
+                disable_web_page_preview=True
+            )
+
+        db.execute(
+            "UPDATE partner_posts SET status='published' WHERE id=?",
+            (post_id,)
+        )
+        db.commit()
+
+        await callback.message.answer(
+            "✅ Партнёрское объявление опубликовано."
+        )
+
+        await callback.answer("Готово!")
+
+    except Exception:
+
+        logger.exception(
+            "Ошибка публикации партнёрского объявления"
+        )
+
+        db.execute(
+            "UPDATE partner_posts SET status='pending' WHERE id=?",
+            (post_id,)
+        )
+        db.commit()
+
+        await callback.answer(
+            "Не удалось опубликовать объявление.",
+            show_alert=True
+        )
 
 
 @dp.callback_query(F.data.startswith("partner_wait_"))
 async def partner_wait(callback: CallbackQuery):
+
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("Нет доступа.")
+        await callback.answer("Нет доступа.", show_alert=True)
         return
 
-    post_id = int(callback.data.split("_")[-1])
+    try:
+        post_id = int(callback.data.rsplit("_", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный номер.")
+        return
 
     db.execute(
-        "UPDATE partner_posts SET status='waiting' WHERE id=?",
+        "UPDATE partner_posts SET status='waiting' WHERE id=? "
+        "AND status='pending'",
         (post_id,)
     )
+
     db.commit()
 
-    await callback.answer("Отмечено: ожидаем разрешения.")
+    await callback.answer("Ожидаем разрешения.")
 
 
 @dp.callback_query(F.data.startswith("partner_reject_"))
 async def partner_reject(callback: CallbackQuery):
+
     if callback.from_user.id != ADMIN_ID:
-        await callback.answer("Нет доступа.")
+        await callback.answer("Нет доступа.", show_alert=True)
         return
 
-    post_id = int(callback.data.split("_")[-1])
+    try:
+        post_id = int(callback.data.rsplit("_", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный номер.")
+        return
 
     db.execute(
-        "UPDATE partner_posts SET status='rejected' WHERE id=?",
+        "UPDATE partner_posts SET status='rejected' "
+        "WHERE id=? AND status IN ('pending', 'waiting')",
         (post_id,)
     )
+
     db.commit()
 
-    await callback.message.answer("Объявление отклонено.")
-    await callback.answer()
+    await callback.message.answer(
+        "❌ Партнёрское объявление отклонено."
+    )
+
+    await callback.answer("Готово.")
 
 
-# =========================
+# ==================================================
+# ЗАПАСНОЙ ОТВЕТ
+# ==================================================
+
+@dp.message()
+async def fallback(message: Message):
+
+    await message.answer(
+        "Используйте кнопки меню или отправьте /start.",
+        reply_markup=main_keyboard()
+    )
+
+
+# ==================================================
 # ЗАПУСК
-# =========================
+# ==================================================
 
 async def main():
-    logging.basicConfig(level=logging.INFO)
+
+    init_db()
+
+    logger.info("Бот запускается.")
+
+    monitor_task = None
 
     if API_ID and API_HASH and TG_SESSION:
-        asyncio.create_task(partner_monitor())
 
-    await dp.start_polling(bot)
+        monitor_task = asyncio.create_task(
+            partner_monitor()
+        )
+
+    try:
+
+        await dp.start_polling(bot)
+
+    finally:
+
+        if monitor_task:
+            monitor_task.cancel()
+
+            try:
+                await monitor_task
+            except asyncio.CancelledError:
+                pass
+
+        await bot.session.close()
+        db.close()
 
 
 if __name__ == "__main__":
+
     asyncio.run(main())
