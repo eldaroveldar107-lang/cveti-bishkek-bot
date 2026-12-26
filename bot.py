@@ -61,26 +61,27 @@ TG_SESSION = os.getenv("TG_SESSION", "").strip()
 DB_PATH = os.getenv("DB_PATH", "bot.db")
 
 if not BOT_TOKEN:
-    raise RuntimeError("Не задан BOT_TOKEN.")
+    raise RuntimeError("Не задан BOT_TOKEN в Railway Variables.")
 
-if ADMIN_ID <= 0:
-    raise RuntimeError("Неверный ADMIN_ID.")
+if not ADMIN_ID:
+    raise RuntimeError("Не задан ADMIN_ID.")
 
-directory = os.path.dirname(DB_PATH)
-if directory:
-    os.makedirs(directory, exist_ok=True)
+folder = os.path.dirname(DB_PATH)
+if folder:
+    os.makedirs(folder, exist_ok=True)
 
 os.makedirs("partner_photos", exist_ok=True)
 
 
 # ==================================================
-# ЛОГИ И ЗАПУСК
+# ЛОГИ И ЗАПУСК БОТА
 # ==================================================
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s"
 )
+
 logger = logging.getLogger("flower_bot")
 
 bot = Bot(token=BOT_TOKEN)
@@ -136,6 +137,7 @@ def init_db():
         value TEXT
     )
     """)
+
     db.commit()
 
 
@@ -154,7 +156,7 @@ def get_partner_post(post_id):
 
 
 # ==================================================
-# СОСТОЯНИЯ
+# СОСТОЯНИЯ АНКЕТЫ
 # ==================================================
 
 class AdForm(StatesGroup):
@@ -170,75 +172,110 @@ class AdForm(StatesGroup):
     receipt = State()
 
 
-FIELDS = [
-    ("title", AdForm.title, "Название товара или букета"),
-    ("price", AdForm.price, "Цена в сомах"),
-    ("condition", AdForm.condition, "Состояние товара"),
-    ("date_bought", AdForm.date_bought, "Когда был приобретён товар"),
-    ("district", AdForm.district, "Район, где находится товар"),
-    ("address", AdForm.address, "Место встречи или ориентир"),
-    ("phone", AdForm.phone, "Номер телефона продавца"),
-    ("description", AdForm.description, "Описание для покупателей")
+STEPS = [
+    AdForm.photos,
+    AdForm.title,
+    AdForm.price,
+    AdForm.condition,
+    AdForm.date_bought,
+    AdForm.district,
+    AdForm.address,
+    AdForm.phone,
+    AdForm.description
+]
+
+STEP_NAMES = [
+    "Фотографии",
+    "Название товара",
+    "Цена",
+    "Состояние товара",
+    "Дата покупки",
+    "Район",
+    "Место и адрес",
+    "Номер телефона",
+    "Описание для покупателей"
 ]
 
 
 # ==================================================
-# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# КЛАВИАТУРЫ
 # ==================================================
-
-def esc(value):
-    return html.escape(str(value or ""), quote=False)
-
-
-async def is_subscribed(user_id):
-    try:
-        member = await bot.get_chat_member(CHANNEL_ID, user_id)
-        return member.status not in ("left", "kicked")
-    except Exception:
-        logger.exception("Ошибка проверки подписки")
-        return False
-
 
 def main_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="🌸 Разместить объявление",
-            callback_data="new_ad"
-        )],
-        [InlineKeyboardButton(
-            text="📢 Смотреть объявления",
-            url=CHANNEL_LINK
-        )],
-        [InlineKeyboardButton(
-            text="ℹ️ Как это работает",
-            callback_data="how"
-        )],
-        [InlineKeyboardButton(
-            text="☎️ Поддержка",
-            url="https://t.me/" + SUPPORT.lstrip("@")
-        )]
+        [
+            InlineKeyboardButton(
+                text="🌸 Разместить объявление",
+                callback_data="new_ad"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="📢 Смотреть объявления",
+                url=CHANNEL_LINK
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="ℹ️ Как это работает",
+                callback_data="how"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="☎️ Поддержка",
+                url="https://t.me/" + SUPPORT.lstrip("@")
+            )
+        ]
     ])
+
+
+def navigation_keyboard(index):
+    buttons = []
+
+    if index > 0:
+        buttons.append(
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data="nav_back"
+            )
+        )
+
+    buttons.append(
+        InlineKeyboardButton(
+            text="Далее ➡️",
+            callback_data="nav_next"
+        )
+    )
+
+    return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
 def subscription_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="📢 Подписаться на канал",
-            url=CHANNEL_LINK
-        )],
-        [InlineKeyboardButton(
-            text="✅ Я подписался — проверить",
-            callback_data="check_sub"
-        )]
+        [
+            InlineKeyboardButton(
+                text="📢 Подписаться на канал",
+                url=CHANNEL_LINK
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="✅ Я подписался — проверить",
+                callback_data="check_sub"
+            )
+        ]
     ])
 
 
 def payment_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=f"💳 Оплатить {POST_PRICE} сом",
-            url=PAYMENT_URL
-        )]
+        [
+            InlineKeyboardButton(
+                text=f"💳 Оплатить {POST_PRICE} сом",
+                url=PAYMENT_URL
+            )
+        ]
     ])
 
 
@@ -259,105 +296,178 @@ def admin_keyboard(post_id):
 
 def partner_keyboard(post_id):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="✅ Разрешение получено — опубликовать",
-            callback_data=f"partner_publish_{post_id}"
-        )],
-        [InlineKeyboardButton(
-            text="⏳ Ожидаю разрешения",
-            callback_data=f"partner_wait_{post_id}"
-        )],
-        [InlineKeyboardButton(
-            text="❌ Отклонить",
-            callback_data=f"partner_reject_{post_id}"
-        )]
+        [
+            InlineKeyboardButton(
+                text="✅ Разрешение получено — опубликовать",
+                callback_data=f"partner_publish_{post_id}"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏳ Ожидаю разрешения",
+                callback_data=f"partner_wait_{post_id}"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="❌ Отклонить",
+                callback_data=f"partner_reject_{post_id}"
+            )
+        ]
     ])
 
 
-def navigation_keyboard(index, has_answer=True):
-    buttons = []
+# ==================================================
+# ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+# ==================================================
 
-    row = []
+def esc(value):
+    return html.escape(str(value or ""), quote=False)
 
-    if index > 0:
-        row.append(InlineKeyboardButton(
-            text="⬅️ Назад",
-            callback_data="form_back"
-        ))
 
-    if has_answer:
-        row.append(InlineKeyboardButton(
-            text="➡️ Далее",
-            callback_data="form_next"
-        ))
-
-    if row:
-        buttons.append(row)
-
-    buttons.append([
-        InlineKeyboardButton(
-            text="✏️ Изменить ответ",
-            callback_data="form_edit"
+async def is_subscribed(user_id):
+    try:
+        member = await bot.get_chat_member(
+            CHANNEL_ID,
+            user_id
         )
-    ])
+        return member.status not in ("left", "kicked")
+    except Exception:
+        logger.exception("Ошибка проверки подписки")
+        return False
 
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def current_step_index(state_name):
+    for index, step in enumerate(STEPS):
+        if state_name == step.state:
+            return index
+    return None
 
 
-def field_prompt(index, data=None):
-    key, state, label = FIELDS[index]
-    current = (data or {}).get(key)
+def get_step_value(data, index):
+    if index == 0:
+        return data.get("photos", [])
 
-    text = (
-        f"📝 <b>Шаг {index + 2} из 9</b>\n\n"
-        f"<b>{esc(label)}</b>\n\n"
-    )
+    keys = [
+        None, "title", "price", "condition",
+        "date_bought", "district", "address",
+        "phone", "description"
+    ]
+    return data.get(keys[index])
 
-    if current:
-        text += (
-            f"Текущий ответ: <code>{esc(current)}</code>\n\n"
-            "Нажмите «Изменить ответ», чтобы исправить его, "
-            "или «Далее», чтобы оставить."
+
+def step_prompt(index, data):
+    number = index + 1
+    total = len(STEPS)
+
+    if index == 0:
+        photos = data.get("photos", [])
+        return (
+            f"📸 <b>Шаг {number} из {total} — Фотографии</b>\n\n"
+            f"Отправьте от 1 до {MAX_PHOTOS} фотографий.\n"
+            f"Добавлено: {len(photos)}/{MAX_PHOTOS}.\n\n"
+            "После загрузки нажмите «Далее».\n\n"
+            "Каждая фотография получит водяной знак нашего канала."
         )
-    else:
-        text += "Напишите ответ сообщением."
 
-    return text
+    prompts = {
+        1: (
+            "🌸 <b>Название товара</b>\n\n"
+            "Напишите название букета или товара:"
+        ),
+        2: (
+            "💰 <b>Цена</b>\n\n"
+            "Укажите цену в сомах:"
+        ),
+        3: (
+            "🌷 <b>Состояние товара</b>\n\n"
+            "Опишите состояние и свежесть товара:"
+        ),
+        4: (
+            "📅 <b>Дата покупки</b>\n\n"
+            "Когда был приобретён товар? "
+            "Если неизвестно, напишите «Не указано»:"
+        ),
+        5: (
+            "📍 <b>Район</b>\n\n"
+            "Укажите район или жилмассив, где находится товар:"
+        ),
+        6: (
+            "🏠 <b>Место и адрес</b>\n\n"
+            "Укажите место встречи, улицу, здание или ориентир:"
+        ),
+        7: (
+            "📞 <b>Номер телефона</b>\n\n"
+            "Укажите контактный номер продавца:"
+        ),
+        8: (
+            "📝 <b>Описание для покупателей</b>\n\n"
+            "Что хочет сообщить или предложить продавец?\n"
+            "Например: причина продажи, условия, торг, доставка:"
+        )
+    }
+
+    return f"📝 <b>Шаг {number} из {total}</b>\n\n{prompts[index]}"
 
 
-async def show_field(message, state, index):
+async def show_step(message, state, index):
+    await state.set_state(STEPS[index])
     data = await state.get_data()
-
-    await state.update_data(current_index=index)
-    await state.set_state(FIELDS[index][1])
-
-    key = FIELDS[index][0]
-    has_answer = bool(data.get(key))
 
     await message.answer(
-        field_prompt(index, data),
-        reply_markup=navigation_keyboard(index, has_answer),
+        step_prompt(index, data),
+        reply_markup=navigation_keyboard(index),
         parse_mode="HTML"
     )
 
 
-async def show_field_callback(callback, state, index):
+async def show_step_callback(callback, state, index):
+    await state.set_state(STEPS[index])
     data = await state.get_data()
 
-    await state.update_data(current_index=index)
-    await state.set_state(FIELDS[index][1])
-
-    key = FIELDS[index][0]
-
     await callback.message.answer(
-        field_prompt(index, data),
-        reply_markup=navigation_keyboard(index, bool(data.get(key))),
+        step_prompt(index, data),
+        reply_markup=navigation_keyboard(index),
         parse_mode="HTML"
+    )
+
+
+def format_ad(data):
+    return (
+        f"🌸 <b>{esc(data['title'])}</b>\n\n"
+        f"💰 Цена: {esc(data['price'])}\n"
+        f"🌷 Состояние: {esc(data['condition'])}\n"
+        f"📅 Дата покупки: {esc(data['date_bought'])}\n"
+        f"📍 Район: {esc(data['district'])}\n"
+        f"🏠 Место: {esc(data['address'])}\n"
+        f"📞 Телефон: {esc(data['phone'])}\n\n"
+        f"📝 <b>Для покупателей:</b>\n"
+        f"{esc(data['description'])}\n\n"
+        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
+        f"🤖 {BOT_USERNAME}"
+    )
+
+
+def format_partner_text(text):
+    original = (text or "").strip()
+
+    if not original:
+        original = "Подробности уточняйте у продавца."
+
+    original = original[:3400]
+
+    return (
+        "🌸 <b>ПЕРЕПРОДАЖА ЦВЕТОВ | БИШКЕК</b>\n\n"
+        f"{esc(original)}\n\n"
+        "📸 Перед покупкой уточните у продавца "
+        "актуальность объявления.\n\n"
+        "🌷 Перепродажа цветов Бишкек 🇰🇬\n"
+        f"🤖 {BOT_USERNAME}"
     )
 
 
 # ==================================================
-# ВОДЯНОЙ ЗНАК
+# ВОДЯНОЙ ЗНАК ДЛЯ ВСЕХ ФОТО
 # ==================================================
 
 def watermark_image(image_bytes):
@@ -366,7 +476,11 @@ def watermark_image(image_bytes):
     ).convert("RGBA")
 
     width, height = image.size
-    font_size = max(22, int(min(width, height) * 0.045))
+
+    font_size = max(
+        22,
+        int(min(width, height) * 0.045)
+    )
 
     try:
         font = ImageFont.truetype(
@@ -376,7 +490,12 @@ def watermark_image(image_bytes):
     except Exception:
         font = ImageFont.load_default()
 
-    layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    layer = Image.new(
+        "RGBA",
+        image.size,
+        (0, 0, 0, 0)
+    )
+
     draw = ImageDraw.Draw(layer)
 
     draw.text(
@@ -395,6 +514,7 @@ def watermark_image(image_bytes):
     )
 
     result = Image.alpha_composite(image, layer)
+
     output = io.BytesIO()
 
     result.convert("RGB").save(
@@ -409,6 +529,7 @@ def watermark_image(image_bytes):
 
 async def get_watermarked_photo(file_id):
     tg_file = await bot.get_file(file_id)
+
     buffer = io.BytesIO()
 
     await bot.download_file(
@@ -425,40 +546,7 @@ async def get_watermarked_photo(file_id):
 
 
 # ==================================================
-# ФОРМАТ ОБЪЯВЛЕНИЙ
-# ==================================================
-
-def format_ad(data):
-    return (
-        f"🌸 <b>{esc(data['title'])}</b>\n\n"
-        f"💰 Цена: {esc(data['price'])}\n"
-        f"🌷 Состояние: {esc(data['condition'])}\n"
-        f"📅 Дата покупки: {esc(data['date_bought'])}\n"
-        f"📍 Район: {esc(data['district'])}\n"
-        f"🏠 Место встречи: {esc(data['address'])}\n"
-        f"📞 Телефон: {esc(data['phone'])}\n\n"
-        f"📝 Описание:\n{esc(data['description'])}\n\n"
-        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
-        f"🤖 {BOT_USERNAME}"
-    )
-
-
-def format_partner_text(text):
-    original = (text or "").strip()
-
-    if not original:
-        original = "Подробности уточняйте у продавца."
-
-    return (
-        "🌸 <b>ПЕРЕПРОДАЖА ЦВЕТОВ | БИШКЕК</b>\n\n"
-        f"{esc(original[:3400])}\n\n"
-        "🌷 Перепродажа цветов Бишкек 🇰🇬\n"
-        f"🤖 {BOT_USERNAME}"
-    )
-
-
-# ==================================================
-# START И ИНФОРМАЦИЯ
+# СТАРТ И МЕНЮ
 # ==================================================
 
 @dp.message(CommandStart())
@@ -482,36 +570,33 @@ async def how(callback: CallbackQuery):
     await callback.message.answer(
         "🌸 <b>Как разместить объявление?</b>\n\n"
         "1. Добавьте фотографии.\n"
-        "2. Заполните информацию.\n"
-        "3. Подпишитесь на канал.\n"
+        "2. Заполните информацию о товаре.\n"
+        "3. Подпишитесь на наш канал.\n"
         f"4. Оплатите {POST_PRICE} сом.\n"
         "5. Отправьте чек.\n"
-        "6. Дождитесь проверки администратора.",
+        "6. Дождитесь проверки администратора.\n\n"
+        "После подтверждения оплаты объявление "
+        "появится в нашем канале.",
         parse_mode="HTML"
     )
     await callback.answer()
 
 
 # ==================================================
-# НАЧАЛО АНКЕТЫ — СНАЧАЛА ФОТО
+# НАЧАЛО АНКЕТЫ
 # ==================================================
 
 @dp.callback_query(F.data == "new_ad")
 async def new_ad(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    await state.update_data(photos=[], current_index=0)
-    await state.set_state(AdForm.photos)
-
-    await callback.message.answer(
-        f"📸 <b>Шаг 1 из 9 — Фотографии</b>\n\n"
-        f"Отправьте от 1 до {MAX_PHOTOS} фотографий.\n"
-        "После загрузки нажмите «Далее».\n\n"
-        "Каждая фотография при публикации получит "
-        "водяной знак нашего канала.",
-        parse_mode="HTML"
-    )
+    await state.update_data(photos=[])
+    await show_step_callback(callback, state, 0)
     await callback.answer()
 
+
+# ==================================================
+# ПОЛУЧЕНИЕ ОТВЕТОВ АНКЕТЫ
+# ==================================================
 
 @dp.message(AdForm.photos, F.photo)
 async def photo_step(message: Message, state: FSMContext):
@@ -520,7 +605,7 @@ async def photo_step(message: Message, state: FSMContext):
 
     if len(photos) >= MAX_PHOTOS:
         await message.answer(
-            f"Максимум {MAX_PHOTOS} фотографий."
+            f"Можно отправить максимум {MAX_PHOTOS} фотографий."
         )
         return
 
@@ -529,188 +614,187 @@ async def photo_step(message: Message, state: FSMContext):
 
     await message.answer(
         f"✅ Фото добавлено: {len(photos)}/{MAX_PHOTOS}.\n"
-        "Отправьте ещё или нажмите «Далее».",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(
-                text="➡️ Далее",
-                callback_data="form_next"
-            )]
-        ])
+        "Можете отправить ещё фотографии или нажать «Далее»."
     )
 
-
-# ==================================================
-# НАВИГАЦИЯ ПО АНКЕТЕ
-# ==================================================
-
-@dp.callback_query(F.data == "form_next")
-async def form_next(callback: CallbackQuery, state: FSMContext):
-    current = await state.get_state()
-    data = await state.get_data()
-
-    if current == AdForm.photos.state:
-        if not data.get("photos"):
-            await callback.answer(
-                "Сначала добавьте хотя бы одно фото.",
-                show_alert=True
-            )
-            return
-
-        await callback.answer()
-        await show_field_callback(callback, state, 0)
-        return
-
-    index = data.get("current_index", 0)
-
-    if index >= len(FIELDS):
-        await callback.answer()
-        return
-
-    key = FIELDS[index][0]
-
-    if not data.get(key):
-        await callback.answer(
-            "Сначала напишите ответ.",
-            show_alert=True
-        )
-        return
-
-    if index == len(FIELDS) - 1:
-        await callback.answer()
-        await finish_form(callback.message, state)
-        return
-
-    await callback.answer()
-    await show_field_callback(callback, state, index + 1)
-
-
-@dp.callback_query(F.data == "form_back")
-async def form_back(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    index = data.get("current_index", 0)
-
-    if index <= 0:
-        await callback.answer("Вы уже на первом шаге.")
-        return
-
-    await callback.answer()
-    await show_field_callback(callback, state, index - 1)
-
-
-@dp.callback_query(F.data == "form_edit")
-async def form_edit(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    index = data.get("current_index", 0)
-
-    key, field_state, label = FIELDS[index]
-
-    await state.set_state(field_state)
-
-    await callback.message.answer(
-        f"✏️ <b>Изменение: {esc(label)}</b>\n\n"
-        "Отправьте новый ответ.",
-        parse_mode="HTML"
-    )
-
-    await callback.answer()
-
-
-# ==================================================
-# ПРИЁМ ОТВЕТОВ АНКЕТЫ
-# ==================================================
 
 @dp.message(AdForm.title, F.text)
-@dp.message(AdForm.price, F.text)
-@dp.message(AdForm.condition, F.text)
-@dp.message(AdForm.date_bought, F.text)
-@dp.message(AdForm.district, F.text)
-@dp.message(AdForm.address, F.text)
-@dp.message(AdForm.phone, F.text)
-@dp.message(AdForm.description, F.text)
-async def receive_field(message: Message, state: FSMContext):
-    current = await state.get_state()
-    data = await state.get_data()
-    index = data.get("current_index", 0)
-
-    if index >= len(FIELDS):
+async def title_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if len(value) < 2:
+        await message.answer("Введите название товара.")
         return
 
-    key = FIELDS[index][0]
+    await state.update_data(title=value[:120])
+    await message.answer(
+        "✅ Название сохранено. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(1)
+    )
+
+
+@dp.message(AdForm.price, F.text)
+async def price_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if not value:
+        await message.answer("Укажите цену.")
+        return
+
+    await state.update_data(price=value[:100])
+    await message.answer(
+        "✅ Цена сохранена. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(2)
+    )
+
+
+@dp.message(AdForm.condition, F.text)
+async def condition_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if not value:
+        await message.answer("Укажите состояние товара.")
+        return
+
+    await state.update_data(condition=value[:250])
+    await message.answer(
+        "✅ Состояние сохранено. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(3)
+    )
+
+
+@dp.message(AdForm.date_bought, F.text)
+async def date_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if not value:
+        await message.answer("Укажите дату или «Не указано».")
+        return
+
+    await state.update_data(date_bought=value[:100])
+    await message.answer(
+        "✅ Дата сохранена. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(4)
+    )
+
+
+@dp.message(AdForm.district, F.text)
+async def district_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if not value:
+        await message.answer("Укажите район.")
+        return
+
+    await state.update_data(district=value[:100])
+    await message.answer(
+        "✅ Район сохранён. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(5)
+    )
+
+
+@dp.message(AdForm.address, F.text)
+async def address_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    if not value:
+        await message.answer("Укажите место или адрес.")
+        return
+
+    await state.update_data(address=value[:180])
+    await message.answer(
+        "✅ Место сохранено. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(6)
+    )
+
+
+@dp.message(AdForm.phone, F.text)
+async def phone_step(message: Message, state: FSMContext):
+    value = message.text.strip()
+    digits = "".join(x for x in value if x.isdigit())
+
+    if len(digits) < 7:
+        await message.answer("Проверьте номер телефона.")
+        return
+
+    await state.update_data(phone=value[:50])
+    await message.answer(
+        "✅ Номер сохранён. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(7)
+    )
+
+
+@dp.message(AdForm.description, F.text)
+async def description_step(message: Message, state: FSMContext):
     value = message.text.strip()
 
     if not value:
-        await message.answer("Ответ не должен быть пустым.")
+        await message.answer("Напишите описание для покупателей.")
         return
 
-    if key == "phone":
-        digits = "".join(x for x in value if x.isdigit())
-        if len(digits) < 7:
-            await message.answer("Проверьте номер телефона.")
-            return
-
-    if key == "title":
-        value = value[:120]
-    elif key == "price":
-        value = value[:100]
-    elif key == "condition":
-        value = value[:250]
-    elif key in ("date_bought", "district"):
-        value = value[:120]
-    elif key == "address":
-        value = value[:180]
-    elif key == "phone":
-        value = value[:50]
-    elif key == "description":
-        value = value[:700]
-
-    await state.update_data({key: value})
-
+    await state.update_data(description=value[:700])
     await message.answer(
-        "✅ Ответ сохранён.\n\n"
-        "Можно перейти дальше или вернуться назад.",
-        reply_markup=navigation_keyboard(
-            index,
-            True
-        )
+        "✅ Описание сохранено. Нажмите «Далее» или «Назад».",
+        reply_markup=navigation_keyboard(8)
     )
 
 
-async def finish_form(message: Message, state: FSMContext):
-    data = await state.get_data()
+# ==================================================
+# НАВИГАЦИЯ НАЗАД / ДАЛЕЕ
+# ==================================================
 
-    required = [
-        "title", "price", "condition", "date_bought",
-        "district", "address", "phone", "description", "photos"
-    ]
+@dp.callback_query(F.data == "nav_back")
+async def nav_back(callback: CallbackQuery, state: FSMContext):
+    current = current_step_index(await state.get_state())
 
-    missing = [key for key in required if not data.get(key)]
-
-    if missing:
-        await message.answer(
-            "⚠️ Не все поля заполнены. Вернитесь назад и заполните их."
-        )
+    if current is None:
+        await callback.answer("Анкета не активна.", show_alert=True)
         return
 
-    await state.set_state(AdForm.receipt)
+    if current == 0:
+        await callback.answer("Вы на первом шаге.")
+        return
 
-    if not await is_subscribed(message.from_user.id):
-        await state.update_data(waiting_subscription=True)
+    await show_step_callback(callback, state, current - 1)
+    await callback.answer()
 
-        await state.set_state(AdForm.photos)
 
-        await message.answer(
-            "🌸 <b>Перед оплатой необходимо подписаться "
-            "на наш канал.</b>\n\n"
-            "1. Нажмите «Подписаться на канал».\n"
-            "2. Подпишитесь.\n"
-            "3. Вернитесь сюда и нажмите проверку.\n\n"
-            "После подтверждения подписки появится оплата.",
+@dp.callback_query(F.data == "nav_next")
+async def nav_next(callback: CallbackQuery, state: FSMContext):
+    current = current_step_index(await state.get_state())
+
+    if current is None:
+        await callback.answer("Анкета не активна.", show_alert=True)
+        return
+
+    data = await state.get_data()
+    value = get_step_value(data, current)
+
+    if not value:
+        if current == 0:
+            await callback.answer(
+                "Сначала добавьте хотя бы одну фотографию.",
+                show_alert=True
+            )
+        else:
+            await callback.answer(
+                "Сначала заполните этот шаг.",
+                show_alert=True
+            )
+        return
+
+    if current < len(STEPS) - 1:
+        await show_step_callback(callback, state, current + 1)
+        await callback.answer()
+        return
+
+    # Последний шаг: сначала проверяем подписку
+    if not await is_subscribed(callback.from_user.id):
+        await callback.message.answer(
+            "🌸 <b>Перед оплатой подпишитесь на наш канал.</b>\n\n"
+            "Нажмите «Подписаться», затем вернитесь и нажмите проверку.",
             reply_markup=subscription_keyboard(),
             parse_mode="HTML"
         )
+        await callback.answer()
         return
 
-    await begin_payment(message, state)
+    await callback.answer("Подписка подтверждена.")
+    await begin_payment(callback.message, state)
 
 
 # ==================================================
@@ -720,8 +804,16 @@ async def finish_form(message: Message, state: FSMContext):
 async def begin_payment(message: Message, state: FSMContext):
     data = await state.get_data()
 
-    if not data.get("photos"):
-        await message.answer("Сначала добавьте фотографии.")
+    required = [
+        "photos", "title", "price", "condition",
+        "date_bought", "district", "address",
+        "phone", "description"
+    ]
+
+    if any(not data.get(key) for key in required):
+        await message.answer(
+            "⚠️ Не все поля заполнены. Вернитесь к анкете."
+        )
         return
 
     await state.set_state(AdForm.receipt)
@@ -739,11 +831,11 @@ async def begin_payment(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data == "check_sub")
 async def check_sub(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
+    current = await state.get_state()
 
-    if not data.get("photos"):
+    if current != AdForm.description.state:
         await callback.answer(
-            "Сначала заполните анкету и добавьте фото.",
+            "Сначала завершите заполнение анкеты.",
             show_alert=True
         )
         return
@@ -756,7 +848,7 @@ async def check_sub(callback: CallbackQuery, state: FSMContext):
         return
 
     await callback.answer("Подписка подтверждена!")
-
+    await callback.message.answer("✅ Подписка подтверждена!")
     await begin_payment(callback.message, state)
 
 
@@ -769,7 +861,7 @@ async def receive_receipt(message: Message, state: FSMContext):
     user_id = message.from_user.id
 
     if not await is_subscribed(user_id):
-        await state.set_state(AdForm.photos)
+        await state.set_state(AdForm.description)
         await message.answer(
             "Сначала подпишитесь на канал.",
             reply_markup=subscription_keyboard()
@@ -792,8 +884,11 @@ async def receive_receipt(message: Message, state: FSMContext):
 
     if message.document:
         if message.document.mime_type != "application/pdf":
-            await message.answer("Отправьте чек фотографией или PDF.")
+            await message.answer(
+                "Отправьте чек фотографией или PDF-документом."
+            )
             return
+
         receipt_type = "document"
         receipt_id = message.document.file_id
     else:
@@ -851,7 +946,8 @@ async def receive_receipt(message: Message, state: FSMContext):
     except Exception:
         logger.exception("Ошибка отправки заявки администратору")
         await message.answer(
-            "⚠️ Не удалось отправить заявку. Обратитесь в поддержку."
+            "⚠️ Не удалось отправить заявку. "
+            "Попробуйте позже или обратитесь в поддержку."
         )
         return
 
@@ -859,7 +955,7 @@ async def receive_receipt(message: Message, state: FSMContext):
 
     await message.answer(
         f"✅ <b>Заявка №{post_id} принята!</b>\n\n"
-        "Администратор проверит оплату.\n"
+        "Администратор проверит оплату. "
         "После подтверждения объявление появится в канале.",
         reply_markup=main_keyboard(),
         parse_mode="HTML"
@@ -904,12 +1000,14 @@ async def approve_post(callback: CallbackQuery):
 
     try:
         if not photo_ids:
-            raise RuntimeError("Нет фотографий.")
+            raise RuntimeError("В заявке нет фотографий.")
 
-        watermarked = [
-            await get_watermarked_photo(photo_id)
-            for photo_id in photo_ids
-        ]
+        watermarked = []
+
+        for photo_id in photo_ids:
+            watermarked.append(
+                await get_watermarked_photo(photo_id)
+            )
 
         caption = format_ad(data)
 
@@ -925,11 +1023,13 @@ async def approve_post(callback: CallbackQuery):
 
             for index, photo in enumerate(watermarked):
                 if index == 0:
-                    media.append(InputMediaPhoto(
-                        media=photo,
-                        caption=caption,
-                        parse_mode="HTML"
-                    ))
+                    media.append(
+                        InputMediaPhoto(
+                            media=photo,
+                            caption=caption,
+                            parse_mode="HTML"
+                        )
+                    )
                 else:
                     media.append(InputMediaPhoto(media=photo))
 
@@ -1016,7 +1116,7 @@ async def reject_post(callback: CallbackQuery):
 # ПАРТНЁРСКИЕ ОБЪЯВЛЕНИЯ
 # ==================================================
 
-def save_partner_post(source, source_id, text, photo_path):
+def save_partner_post(source, source_id, text, photo_paths):
     existing = db.execute("""
         SELECT id FROM partner_posts
         WHERE source=? AND source_id=?
@@ -1034,7 +1134,7 @@ def save_partner_post(source, source_id, text, photo_path):
         source,
         source_id,
         text,
-        photo_path,
+        json.dumps(photo_paths, ensure_ascii=False),
         datetime.now().isoformat()
     ))
 
@@ -1056,26 +1156,26 @@ def get_partner_photo_paths(value):
     except (json.JSONDecodeError, TypeError):
         pass
 
-    # Поддержка старых записей базы данных
+    # Совместимость со старыми записями базы
     if os.path.exists(value):
         return [value]
 
     return []
 
 
-async def send_partner_to_admin(source, source_id, text, photo_paths=None):
+async def send_partner_to_admin(
+    source,
+    source_id,
+    text,
+    photo_paths=None
+):
     photo_paths = photo_paths or []
-
-    saved_value = json.dumps(
-        photo_paths,
-        ensure_ascii=False
-    )
 
     post_id = save_partner_post(
         source,
         source_id,
         text,
-        saved_value
+        photo_paths
     )
 
     if post_id is None:
@@ -1104,14 +1204,16 @@ async def send_partner_to_admin(source, source_id, text, photo_paths=None):
     if valid_paths:
         media = []
 
-        for path in valid_paths:
+        for path in valid_paths[:10]:
             with open(path, "rb") as photo:
-                media.append(InputMediaPhoto(
-                    media=BufferedInputFile(
-                        photo.read(),
-                        filename="partner.jpg"
+                media.append(
+                    InputMediaPhoto(
+                        media=BufferedInputFile(
+                            photo.read(),
+                            filename="partner.jpg"
+                        )
                     )
-                ))
+                )
 
         if len(media) == 1:
             await bot.send_photo(ADMIN_ID, media[0].media)
@@ -1128,7 +1230,7 @@ async def send_partner_to_admin(source, source_id, text, photo_paths=None):
 
 
 # ==================================================
-# TELETHON МОНИТОРИНГ
+# TELETHON МОНИТОРИНГ ПАРТНЁРСКИХ КАНАЛОВ
 # ==================================================
 
 async def partner_monitor():
@@ -1159,20 +1261,23 @@ async def partner_monitor():
                 chat = await event.get_chat()
                 source = chat.username or str(chat.id)
                 text = event.raw_text or ""
-                photo_paths = []
+                paths = []
 
                 if event.message.photo:
                     path = await event.message.download_media(
-                        file=f"partner_photos/{source}_{event.id}.jpg"
+                        file=(
+                            f"partner_photos/"
+                            f"{source}_{event.id}.jpg"
+                        )
                     )
                     if path:
-                        photo_paths.append(path)
+                        paths.append(path)
 
                 await send_partner_to_admin(
                     source,
                     event.id,
                     text,
-                    photo_paths
+                    paths
                 )
 
             except Exception:
@@ -1187,8 +1292,8 @@ async def partner_monitor():
                 if not messages:
                     return
 
-                first_message = messages[0]
-                chat = await first_message.get_chat()
+                first = messages[0]
+                chat = await first.get_chat()
                 source = chat.username or str(chat.id)
 
                 text = ""
@@ -1197,23 +1302,23 @@ async def partner_monitor():
                         text = item.message
                         break
 
-                photo_paths = []
+                paths = []
 
                 for index, item in enumerate(messages):
                     path = await item.download_media(
                         file=(
                             f"partner_photos/"
-                            f"{source}_{first_message.id}_{index}.jpg"
+                            f"{source}_{first.id}_{index}.jpg"
                         )
                     )
                     if path:
-                        photo_paths.append(path)
+                        paths.append(path)
 
                 await send_partner_to_admin(
                     source,
-                    first_message.id,
+                    first.id,
                     text,
-                    photo_paths
+                    paths
                 )
 
             except Exception:
@@ -1251,7 +1356,7 @@ async def send_partner_photos_to_channel(photo_paths, caption):
 
     watermarked = []
 
-    for path in valid_paths:
+    for path in valid_paths[:10]:
         with open(path, "rb") as photo:
             marked = watermark_image(photo.read())
 
@@ -1271,7 +1376,10 @@ async def send_partner_photos_to_channel(photo_paths, caption):
                 parse_mode="HTML"
             )
         else:
-            await bot.send_photo(CHANNEL_ID, watermarked[0])
+            await bot.send_photo(
+                CHANNEL_ID,
+                watermarked[0]
+            )
             await bot.send_message(
                 CHANNEL_ID,
                 caption,
@@ -1283,11 +1391,13 @@ async def send_partner_photos_to_channel(photo_paths, caption):
 
     for index, photo in enumerate(watermarked):
         if index == 0 and len(caption) <= 1024:
-            media.append(InputMediaPhoto(
-                media=photo,
-                caption=caption,
-                parse_mode="HTML"
-            ))
+            media.append(
+                InputMediaPhoto(
+                    media=photo,
+                    caption=caption,
+                    parse_mode="HTML"
+                )
+            )
         else:
             media.append(InputMediaPhoto(media=photo))
 
@@ -1333,11 +1443,11 @@ async def partner_publish(callback: CallbackQuery):
     db.commit()
 
     try:
-        photo_paths = get_partner_photo_paths(row["photo_path"])
+        paths = get_partner_photo_paths(row["photo_path"])
         caption = format_partner_text(row["text"])
 
         await send_partner_photos_to_channel(
-            photo_paths,
+            paths,
             caption
         )
 
@@ -1353,7 +1463,9 @@ async def partner_publish(callback: CallbackQuery):
         await callback.answer("Готово!")
 
     except Exception:
-        logger.exception("Ошибка публикации партнёрского объявления")
+        logger.exception(
+            "Ошибка публикации партнёрского объявления"
+        )
 
         db.execute(
             "UPDATE partner_posts SET status='pending' WHERE id=?",
@@ -1432,12 +1544,15 @@ async def fallback(message: Message):
 
 async def main():
     init_db()
+
     logger.info("Бот запускается.")
 
     monitor_task = None
 
     if API_ID and API_HASH and TG_SESSION:
-        monitor_task = asyncio.create_task(partner_monitor())
+        monitor_task = asyncio.create_task(
+            partner_monitor()
+        )
 
     try:
         await dp.start_polling(bot)
@@ -1445,6 +1560,7 @@ async def main():
     finally:
         if monitor_task:
             monitor_task.cancel()
+
             try:
                 await monitor_task
             except asyncio.CancelledError:
