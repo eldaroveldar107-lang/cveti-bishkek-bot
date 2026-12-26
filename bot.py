@@ -5,6 +5,7 @@ import os
 import sqlite3
 import io
 import html
+import json
 from datetime import datetime
 
 from aiogram import Bot, Dispatcher, F
@@ -64,6 +65,12 @@ if not BOT_TOKEN:
 
 if ADMIN_ID <= 0:
     raise RuntimeError("Проверь ADMIN_ID в Railway Variables.")
+
+db_directory = os.path.dirname(DB_PATH)
+if db_directory:
+    os.makedirs(db_directory, exist_ok=True)
+
+os.makedirs("partner_photos", exist_ok=True)
 
 
 # ==================================================
@@ -313,7 +320,10 @@ def watermark_image(image_bytes):
 
     width, height = image.size
 
-    font_size = max(18, int(min(width, height) * 0.045))
+    font_size = max(
+        22,
+        int(min(width, height) * 0.045)
+    )
 
     try:
         font = ImageFont.truetype(
@@ -331,15 +341,14 @@ def watermark_image(image_bytes):
 
     draw = ImageDraw.Draw(layer)
 
-    text = BOT_USERNAME
-
     draw.text(
-        (20, height // 2),
-        text,
+        (width // 2, height // 2),
+        BOT_USERNAME,
         font=font,
-        fill=(255, 255, 255, 170),
-        stroke_width=2,
-        stroke_fill=(0, 0, 0, 130)
+        fill=(255, 255, 255, 175),
+        anchor="mm",
+        stroke_width=max(2, font_size // 18),
+        stroke_fill=(0, 0, 0, 150)
     )
 
     layer = layer.rotate(
@@ -357,7 +366,7 @@ def watermark_image(image_bytes):
     result.convert("RGB").save(
         output,
         format="JPEG",
-        quality=92,
+        quality=94,
         optimize=True
     )
 
@@ -405,13 +414,20 @@ def format_ad(data):
 
 def format_partner_text(text):
 
+    original = (text or "").strip()
+
+    if not original:
+        original = "Подробности уточняйте у продавца."
+
+    # Не допускаем превышения лимита Telegram
+    original = original[:3400]
+
     return (
-        "🌸 <b>Объявление</b>\n\n"
-        f"{esc(text or 'Не указано')}\n\n"
-        "📍 Район: Не указан\n"
-        "🏠 Адрес: Не указан\n"
-        "📞 Телефон: Уточняйте у продавца\n\n"
-        "📢 Перепродажа цветов Бишкек 🇰🇬\n"
+        "🌸 <b>ПЕРЕПРОДАЖА ЦВЕТОВ | БИШКЕК</b>\n\n"
+        f"{esc(original)}\n\n"
+        "📸 Перед покупкой уточните у продавца "
+        "актуальность объявления.\n\n"
+        "🌷 Перепродажа цветов Бишкек 🇰🇬\n"
         f"🤖 {BOT_USERNAME}"
     )
 
@@ -647,7 +663,7 @@ async def description_step(message: Message, state: FSMContext):
 
 
 # ==================================================
-# ФОТОГРАФИИ
+# ФОТОГРАФИИ ПОЛЬЗОВАТЕЛЕЙ
 # ==================================================
 
 @dp.message(AdForm.photos, F.photo)
@@ -803,6 +819,7 @@ async def receive_receipt(message: Message, state: FSMContext):
         return
 
     if message.document:
+
         if message.document.mime_type != "application/pdf":
             await message.answer(
                 "Отправьте чек фотографией или PDF-документом."
@@ -813,6 +830,7 @@ async def receive_receipt(message: Message, state: FSMContext):
         receipt_id = message.document.file_id
 
     else:
+
         receipt_type = "photo"
         receipt_id = message.photo[-1].file_id
 
@@ -856,12 +874,15 @@ async def receive_receipt(message: Message, state: FSMContext):
         )
 
         if receipt_type == "photo":
+
             await bot.send_photo(
                 ADMIN_ID,
                 receipt_id,
                 caption=f"🧾 Чек заявки №{post_id}"
             )
+
         else:
+
             await bot.send_document(
                 ADMIN_ID,
                 receipt_id,
@@ -871,12 +892,6 @@ async def receive_receipt(message: Message, state: FSMContext):
     except Exception:
 
         logger.exception("Ошибка отправки заявки администратору")
-
-        db.execute(
-            "UPDATE users_posts SET status='pending' WHERE id=?",
-            (post_id,)
-        )
-        db.commit()
 
         await message.answer(
             "⚠️ Не удалось отправить заявку администратору. "
@@ -1077,7 +1092,10 @@ def save_partner_post(source, source_id, text, photo_path):
     """, (source, source_id)).fetchone()
 
     if existing:
-        logger.info("Партнёрский пост уже существует: %s", source_id)
+        logger.info(
+            "Партнёрский пост уже существует: %s",
+            source_id
+        )
         return None
 
     cursor = db.execute("""
@@ -1097,18 +1115,49 @@ def save_partner_post(source, source_id, text, photo_path):
     return cursor.lastrowid
 
 
+def get_partner_photo_paths(value):
+
+    if not value:
+        return []
+
+    try:
+        paths = json.loads(value)
+
+        if isinstance(paths, list):
+            return [
+                path for path in paths
+                if isinstance(path, str)
+            ]
+
+    except (json.JSONDecodeError, TypeError):
+        pass
+
+    # Совместимость со старыми записями SQLite
+    if os.path.exists(value):
+        return [value]
+
+    return []
+
+
 async def send_partner_to_admin(
     source,
     source_id,
     text,
-    photo_path=None
+    photo_paths=None
 ):
+
+    photo_paths = photo_paths or []
+
+    saved_value = json.dumps(
+        photo_paths,
+        ensure_ascii=False
+    )
 
     post_id = save_partner_post(
         source,
         source_id,
         text,
-        photo_path
+        saved_value
     )
 
     if post_id is None:
@@ -1129,30 +1178,49 @@ async def send_partner_to_admin(
         "разрешение владельца объявления."
     )
 
-    if photo_path and os.path.exists(photo_path):
+    valid_paths = [
+        path for path in photo_paths
+        if path and os.path.exists(path)
+    ]
 
-        with open(photo_path, "rb") as photo:
+    if valid_paths:
+
+        media = []
+
+        for path in valid_paths:
+
+            with open(path, "rb") as photo:
+
+                media.append(
+                    InputMediaPhoto(
+                        media=BufferedInputFile(
+                            photo.read(),
+                            filename="partner.jpg"
+                        )
+                    )
+                )
+
+        if len(media) == 1:
 
             await bot.send_photo(
                 ADMIN_ID,
-                BufferedInputFile(
-                    photo.read(),
-                    filename="partner.jpg"
-                ),
-                caption=caption,
-                reply_markup=partner_keyboard(post_id),
-                parse_mode="HTML"
+                media[0].media
             )
 
-    else:
+        else:
 
-        await bot.send_message(
-            ADMIN_ID,
-            caption,
-            reply_markup=partner_keyboard(post_id),
-            parse_mode="HTML",
-            disable_web_page_preview=True
-        )
+            await bot.send_media_group(
+                ADMIN_ID,
+                media
+            )
+
+    await bot.send_message(
+        ADMIN_ID,
+        caption,
+        reply_markup=partner_keyboard(post_id),
+        parse_mode="HTML",
+        disable_web_page_preview=True
+    )
 
 
 # ==================================================
@@ -1182,10 +1250,14 @@ async def partner_monitor():
 
         os.makedirs("partner_photos", exist_ok=True)
 
+        # Одиночные объявления
         @client.on(events.NewMessage(chats=PARTNER_CHANNELS))
-        async def handler(event):
+        async def single_handler(event):
 
             try:
+
+                if event.message.grouped_id:
+                    return
 
                 chat = await event.get_chat()
 
@@ -1193,25 +1265,82 @@ async def partner_monitor():
 
                 text = event.raw_text or ""
 
-                photo_path = None
+                photo_paths = []
 
                 if event.message.photo:
 
-                    photo_path = await event.message.download_media(
-                        file=f"partner_photos/{event.id}.jpg"
+                    path = await event.message.download_media(
+                        file=(
+                            f"partner_photos/"
+                            f"{source}_{event.id}.jpg"
+                        )
                     )
+
+                    if path:
+                        photo_paths.append(path)
 
                 await send_partner_to_admin(
                     source,
                     event.id,
                     text,
-                    photo_path
+                    photo_paths
                 )
 
             except Exception:
 
                 logger.exception(
-                    "Ошибка обработки партнёрского объявления"
+                    "Ошибка обработки одиночного партнёрского поста"
+                )
+
+        # Альбомы
+        @client.on(events.Album(chats=PARTNER_CHANNELS))
+        async def album_handler(event):
+
+            try:
+
+                messages = event.messages
+
+                if not messages:
+                    return
+
+                first_message = messages[0]
+
+                chat = await first_message.get_chat()
+
+                source = chat.username or str(chat.id)
+
+                text = ""
+
+                for item in messages:
+                    if item.message:
+                        text = item.message
+                        break
+
+                photo_paths = []
+
+                for index, item in enumerate(messages):
+
+                    path = await item.download_media(
+                        file=(
+                            f"partner_photos/"
+                            f"{source}_{first_message.id}_{index}.jpg"
+                        )
+                    )
+
+                    if path:
+                        photo_paths.append(path)
+
+                await send_partner_to_admin(
+                    source,
+                    first_message.id,
+                    text,
+                    photo_paths
+                )
+
+            except Exception:
+
+                logger.exception(
+                    "Ошибка обработки партнёрского альбома"
                 )
 
         logger.info("Партнёрский мониторинг запущен.")
@@ -1230,6 +1359,96 @@ async def partner_monitor():
 # ==================================================
 # ПУБЛИКАЦИЯ ПАРТНЁРСКИХ ОБЪЯВЛЕНИЙ
 # ==================================================
+
+async def send_partner_photos_to_channel(photo_paths, caption):
+
+    valid_paths = [
+        path for path in photo_paths
+        if path and os.path.exists(path)
+    ]
+
+    if not valid_paths:
+
+        await bot.send_message(
+            CHANNEL_ID,
+            caption,
+            parse_mode="HTML"
+        )
+        return
+
+    watermarked = []
+
+    for path in valid_paths:
+
+        with open(path, "rb") as photo:
+            marked = watermark_image(photo.read())
+
+        watermarked.append(
+            BufferedInputFile(
+                marked,
+                filename="flower.jpg"
+            )
+        )
+
+    if len(watermarked) == 1:
+
+        if len(caption) <= 1024:
+
+            await bot.send_photo(
+                CHANNEL_ID,
+                watermarked[0],
+                caption=caption,
+                parse_mode="HTML"
+            )
+
+        else:
+
+            await bot.send_photo(
+                CHANNEL_ID,
+                watermarked[0]
+            )
+
+            await bot.send_message(
+                CHANNEL_ID,
+                caption,
+                parse_mode="HTML"
+            )
+
+        return
+
+    media = []
+
+    for index, photo in enumerate(watermarked):
+
+        if index == 0 and len(caption) <= 1024:
+
+            media.append(
+                InputMediaPhoto(
+                    media=photo,
+                    caption=caption,
+                    parse_mode="HTML"
+                )
+            )
+
+        else:
+
+            media.append(
+                InputMediaPhoto(media=photo)
+            )
+
+    await bot.send_media_group(
+        CHANNEL_ID,
+        media
+    )
+
+    if len(caption) > 1024:
+
+        await bot.send_message(
+            CHANNEL_ID,
+            caption,
+            parse_mode="HTML"
+        )
+
 
 @dp.callback_query(F.data.startswith("partner_publish_"))
 async def partner_publish(callback: CallbackQuery):
@@ -1263,36 +1482,18 @@ async def partner_publish(callback: CallbackQuery):
     )
     db.commit()
 
-    caption = format_partner_text(row["text"])
-
     try:
 
-        photo_path = row["photo_path"]
+        photo_paths = get_partner_photo_paths(
+            row["photo_path"]
+        )
 
-        if photo_path and os.path.exists(photo_path):
+        caption = format_partner_text(row["text"])
 
-            with open(photo_path, "rb") as photo:
-
-                marked = watermark_image(photo.read())
-
-            await bot.send_photo(
-                CHANNEL_ID,
-                BufferedInputFile(
-                    marked,
-                    filename="partner.jpg"
-                ),
-                caption=caption,
-                parse_mode="HTML"
-            )
-
-        else:
-
-            await bot.send_message(
-                CHANNEL_ID,
-                caption,
-                parse_mode="HTML",
-                disable_web_page_preview=True
-            )
+        await send_partner_photos_to_channel(
+            photo_paths,
+            caption
+        )
 
         db.execute(
             "UPDATE partner_posts SET status='published' WHERE id=?",
@@ -1301,7 +1502,7 @@ async def partner_publish(callback: CallbackQuery):
         db.commit()
 
         await callback.message.answer(
-            "✅ Партнёрское объявление опубликовано."
+            f"✅ Партнёрское объявление №{post_id} опубликовано."
         )
 
         await callback.answer("Готово!")
@@ -1338,8 +1539,8 @@ async def partner_wait(callback: CallbackQuery):
         return
 
     db.execute(
-        "UPDATE partner_posts SET status='waiting' WHERE id=? "
-        "AND status='pending'",
+        "UPDATE partner_posts SET status='waiting' "
+        "WHERE id=? AND status='pending'",
         (post_id,)
     )
 
@@ -1414,6 +1615,7 @@ async def main():
     finally:
 
         if monitor_task:
+
             monitor_task.cancel()
 
             try:
